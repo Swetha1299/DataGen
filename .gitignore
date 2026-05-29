@@ -63,6 +63,10 @@ data/
 mlruns/
 mlartifacts/
 
+# SynthForge LLM schema cache
+*.synthforge_cache.db
+.synthforge_cache.db
+
 # Synthetic output packages (generated artefacts, not in repo)
 output/
 synthetic_data_package/
