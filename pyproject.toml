@@ -118,6 +118,7 @@ addopts = "--cov=synthforge --cov-report=term-missing -v"
 markers = [
     "llm: requires OpenAI or Anthropic API key (deselect with -m 'not llm')",
     "benchmark: runs full benchmark suite, slow (deselect with -m 'not benchmark')",
+    "slow: heavier tests excluded from fast CI (deselect with -m 'not slow')",
 ]
 
 [tool.coverage.run]
