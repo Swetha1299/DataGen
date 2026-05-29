@@ -1,0 +1,12 @@
+# Default GenerationConfig — override per dataset in configs/benchmarks/
+generator: auto        # "auto" routes to tvae in v1
+n_samples: 10000
+seed: 42
+constraints: []
+
+privacy:
+  mechanism: dp_sgd
+  epsilon: 10.0          # default: moderate privacy, good utility
+  delta: null            # auto-computed as 1/n^2 from dataset size
+  max_grad_norm: 1.0
+  noise_multiplier: null # auto-tuned by Opacus to hit target epsilon

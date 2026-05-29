@@ -1,0 +1,16 @@
+# Kaggle Credit Card Fraud dataset — 284,807 rows, 31 columns
+# Target column: Class (binary: 0=legit, 1=fraud)
+# Challenge: extreme class imbalance (0.17% fraud), high-dim continuous (PCA features V1-V28)
+generator: tvae
+n_samples: 284807
+seed: 42
+constraints:
+  - "Amount >= 0"
+  - "Time >= 0"
+
+privacy:
+  mechanism: dp_sgd
+  epsilon: 10.0
+  delta: null
+  max_grad_norm: 1.0
+  noise_multiplier: null

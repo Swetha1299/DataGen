@@ -1,0 +1,17 @@
+# UCI Adult Income dataset — 48,842 rows, 14 columns
+# Target column: income (binary: <=50K / >50K)
+# Challenge: mixed types, class imbalance (~75% <=50K), well-studied baseline
+generator: tvae
+n_samples: 48842
+seed: 42
+constraints:
+  - "age >= 17"
+  - "hours_per_week > 0"
+  - "hours_per_week <= 99"
+
+privacy:
+  mechanism: dp_sgd
+  epsilon: 10.0
+  delta: null
+  max_grad_norm: 1.0
+  noise_multiplier: null

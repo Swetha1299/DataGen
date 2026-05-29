@@ -1,0 +1,14 @@
+# Development dependencies — pinned to versions resolved on 2026-05-29 (Python 3.14)
+# Install: pip install -r requirements-dev.txt
+# (includes all runtime deps via -r requirements.txt)
+
+-r requirements.txt
+
+hypothesis==6.155.0
+mypy==2.1.0
+pandas-stubs==3.0.0.260204
+pre-commit==4.6.0
+pytest==9.0.3
+pytest-cov==7.1.0
+ruff==0.15.15
+types-PyYAML==6.0.12.20260518

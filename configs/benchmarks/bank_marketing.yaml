@@ -1,0 +1,19 @@
+# UCI Bank Marketing dataset — 45,211 rows, 17 columns
+# Target column: y (binary: did the client subscribe a term deposit?)
+# Challenge: mixed types, temporal features, multiple categorical columns
+generator: tvae
+n_samples: 45211
+seed: 42
+constraints:
+  - "age >= 18"
+  - "age <= 95"
+  - "balance >= -10000"
+  - "duration >= 0"
+  - "campaign >= 1"
+
+privacy:
+  mechanism: dp_sgd
+  epsilon: 10.0
+  delta: null
+  max_grad_norm: 1.0
+  noise_multiplier: null

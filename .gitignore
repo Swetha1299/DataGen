@@ -1,0 +1,85 @@
+# Python
+__pycache__/
+*.py[cod]
+*$py.class
+*.so
+*.egg
+*.egg-info/
+dist/
+build/
+.eggs/
+.Python
+pip-wheel-metadata/
+share/python-wheels/
+*.manifest
+*.spec
+MANIFEST
+
+# Virtual environments
+.venv/
+venv/
+env/
+ENV/
+
+# Type checking
+.mypy_cache/
+.dmypy.json
+dmypy.json
+.pytype/
+
+# Testing
+.pytest_cache/
+.coverage
+.coverage.*
+htmlcov/
+coverage.xml
+*.cover
+nosetests.xml
+
+# Notebooks
+.ipynb_checkpoints/
+*/.ipynb_checkpoints/*
+
+# Distribution / packaging
+*.tar.gz
+*.whl
+
+# Editors
+.idea/
+.vscode/
+*.swp
+*.swo
+*~
+.DS_Store
+Thumbs.db
+
+# Project-specific: benchmark datasets (large files, not in repo)
+data/
+*.parquet
+*.csv
+*.feather
+
+# MLflow tracking artifacts
+mlruns/
+mlartifacts/
+
+# Synthetic output packages (generated artefacts, not in repo)
+output/
+synthetic_data_package/
+
+# Environment secrets
+.env
+.env.*
+!.env.example
+
+# Torch model checkpoints
+*.pt
+*.pth
+*.ckpt
+
+# Logs
+*.log
+logs/
+
+# Ruff cache
+.ruff_cache/
