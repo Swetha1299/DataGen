@@ -1,7 +1,7 @@
 """Quality report Pydantic models and QualityScorer orchestrator."""
 
 import uuid
-from datetime import datetime
+from datetime import UTC, datetime
 from pathlib import Path
 from typing import TYPE_CHECKING
 
@@ -226,7 +226,7 @@ class QualityScorer:
 
         report = QualityReport(
             run_id=str(uuid.uuid4()),
-            timestamp=datetime.utcnow(),
+            timestamp=datetime.now(UTC),
             fidelity=fidelity,
             privacy_risk=privacy,
             utility=utility,

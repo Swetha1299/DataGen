@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from datetime import UTC
 from pathlib import Path
 
 import numpy as np
@@ -135,7 +136,7 @@ def test_package_writes_expected_files(tmp_path: Path) -> None:
     )
     qr = QualityReport(
         run_id="test-run",
-        timestamp=datetime.utcnow(),
+        timestamp=datetime.now(UTC),
         fidelity=fidelity,
         privacy_risk=privacy,
         semantic=SemanticMetrics(passed=True, sample_size=0),
@@ -191,7 +192,7 @@ def test_package_load_roundtrip(tmp_path: Path) -> None:
         sample_size_used=50, overall_score=0.8, passed=True,
     )
     qr = QualityReport(
-        run_id="r1", timestamp=datetime.utcnow(),
+        run_id="r1", timestamp=datetime.now(UTC),
         fidelity=fidelity, privacy_risk=privacy,
         semantic=SemanticMetrics(passed=True, sample_size=0),
         overall_score=0.85, pass_fail=True,
@@ -221,6 +222,8 @@ def test_pipeline_runner_end_to_end(tmp_path: Path) -> None:
         n_samples=20,
         privacy=PrivacyConfig(mechanism="none"),
         generator="tvae",
+        epochs=5,
+        batch_size=25,
     )
     runner = PipelineRunner()
     pkg = runner.run(
@@ -289,6 +292,8 @@ def test_cli_generate_command(tmp_path: Path) -> None:
         n_samples=20,
         privacy=PrivacyConfig(mechanism="none"),
         generator="tvae",
+        epochs=5,
+        batch_size=25,
     )
     cfg_path = tmp_path / "config.yaml"
     cfg.to_yaml(cfg_path)

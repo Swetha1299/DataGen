@@ -47,6 +47,9 @@ class GenerationConfig(BaseModel):
     seed: int = 42
     schema_profile: SchemaProfile | None = None  # None → run profiler before generation
     constraints: list[str] = Field(default_factory=list)
+    # Generator training hyperparameters (passed through to TVAEGenerator/CTGANGenerator)
+    epochs: int = 300
+    batch_size: int = 500
 
     @field_validator("n_samples")
     @classmethod

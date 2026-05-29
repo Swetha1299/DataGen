@@ -1,6 +1,8 @@
 generator: tvae
 n_samples: 10000
 seed: 42
+epochs: 300
+batch_size: 500
 
 privacy:
   mechanism: dp_sgd

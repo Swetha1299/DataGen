@@ -73,7 +73,10 @@ class PipelineRunner:
 
             # --- Fit + sample ---
             generator_cls = get_generator(config.generator)
-            generator = generator_cls()
+            generator = generator_cls(  # type: ignore[call-arg]
+                epochs=config.epochs,
+                batch_size=config.batch_size,
+            )
             generator.fit(data, schema, config.privacy)
 
             epsilon_spent = float(getattr(generator, "epsilon_spent", None) or 0.0)

@@ -1,6 +1,6 @@
 """Tests for Phase 3 quality scorers: fidelity, privacy risk, and utility."""
 
-from datetime import datetime
+from datetime import UTC, datetime
 
 import numpy as np
 import pandas as pd
@@ -283,7 +283,7 @@ def test_quality_report_invalid_score_raises() -> None:
     with pytest.raises(ValidationError):
         QualityReport(
             run_id="x",
-            timestamp=datetime.utcnow(),
+            timestamp=datetime.now(UTC),
             fidelity=FidelityScorer().score(_real_df(50), _synth_random(50)),
             privacy_risk=PrivacyRiskScorer(sample_size=30).score(_real_df(50), _synth_random(50)),
             semantic=SemanticMetrics(passed=True, sample_size=0),
