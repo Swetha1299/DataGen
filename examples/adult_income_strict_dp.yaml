@@ -1,0 +1,8 @@
+generator: tvae
+n_samples: 10000
+seed: 42
+
+privacy:
+  mechanism: dp_sgd
+  epsilon: 1.0
+  max_grad_norm: 0.5

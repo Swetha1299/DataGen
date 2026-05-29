@@ -1,0 +1,6 @@
+generator: tvae
+n_samples: 10000
+seed: 42
+
+privacy:
+  mechanism: none

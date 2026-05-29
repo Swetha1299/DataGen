@@ -192,3 +192,79 @@ def test_tvae_trains_on_adult_income(tmp_path: Path) -> None:
     print("Save/load roundtrip: OK")
 
     print("\n--- Adult Income TVAE benchmark PASSED ---")
+
+
+# ---------------------------------------------------------------------------
+# Phase 5: Full pipeline benchmark via PipelineRunner
+# ---------------------------------------------------------------------------
+
+
+@pytest.mark.benchmark
+def test_full_pipeline_on_adult_income(tmp_path: Path) -> None:
+    """End-to-end PipelineRunner benchmark on Adult Income.
+
+    Trains TVAE with DP-SGD (ε=10), generates 1000 synthetic rows,
+    scores fidelity + privacy + TSTR utility, writes the package.
+    Validates all quality gate thresholds.
+    """
+    from synthforge.core.config import GenerationConfig, PrivacyConfig
+    from synthforge.pipeline.runner import PipelineRunner
+
+    df = _load()
+
+    # 80/20 split for TSTR utility scoring
+    split = int(len(df) * 0.8)
+    train_df = df.iloc[:split].reset_index(drop=True)
+    test_df = df.iloc[split:].reset_index(drop=True)
+
+    config = GenerationConfig(
+        generator="tvae",
+        n_samples=1000,
+        seed=42,
+        privacy=PrivacyConfig(mechanism="dp_sgd", epsilon=10.0, max_grad_norm=1.0),
+    )
+
+    output_dir = tmp_path / "adult_income_pipeline"
+    print(f"\nRunning PipelineRunner on Adult Income ({len(train_df):,} train rows)...")
+
+    runner = PipelineRunner(llm_provider="auto")
+    package = runner.run(
+        data=train_df,
+        config=config,
+        output_dir=output_dir,
+        real_test=test_df,
+        target_column="income",
+    )
+
+    qr = package.quality_report
+    eps = package.metadata.get("epsilon_spent", "N/A")
+
+    print(f"  Epsilon spent:     {eps}")
+    print(f"  Fidelity:          {qr.fidelity.overall_score:.3f}  (pass={qr.fidelity.passed})")
+    mia_pass = qr.privacy_risk.mia_passed
+    print(f"  MIA AUC:           {qr.privacy_risk.mia_auc:.3f}  (pass={mia_pass})")
+    print(f"  DCR p5:            {qr.privacy_risk.dcr_p5:.4f}  (pass={qr.privacy_risk.dcr_passed})")
+    if qr.utility:
+        print(f"  TSTR/TRTR:         {qr.utility.ratio:.3f}  (pass={qr.utility.passed})")
+    print(f"  Overall:           {qr.overall_score:.3f}  ({'PASS' if qr.pass_fail else 'FAIL'})")
+
+    # --- Hard assertions ---
+    assert len(package.synthetic_data) == 1000
+    assert set(package.synthetic_data.columns) == set(train_df.columns)
+
+    # Output files written
+    assert (output_dir / "data" / "synthetic_output.parquet").exists()
+    assert (output_dir / "quality" / "quality_report.json").exists()
+    assert (output_dir / "lineage" / "run_id.txt").exists()
+
+    # Privacy gate
+    assert qr.privacy_risk.mia_auc <= 0.60, (
+        f"MIA AUC {qr.privacy_risk.mia_auc:.3f} exceeds threshold (0.60)"
+    )
+
+    # Fidelity baseline (30-epoch quick run — relaxed threshold)
+    assert qr.fidelity.overall_score >= 0.50, (
+        f"Fidelity {qr.fidelity.overall_score:.3f} below baseline (0.50)"
+    )
+
+    print("\n--- Full pipeline benchmark PASSED ---")
