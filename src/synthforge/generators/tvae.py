@@ -203,9 +203,10 @@ class TVAEGenerator(BaseGenerator):
                 privacy, dataset_size=n, batch_size=self._batch_size, epochs=self._epochs
             )
 
-        # 3. Build model
-        model = _TVAE(input_dim, self._latent_dim, self._hidden_dims).to(self._device)
-        optimizer = torch.optim.Adam(model.parameters(), lr=self._lr)
+        # 3. Build model — keep raw_model reference for sampling after Opacus wrapping
+        raw_model = _TVAE(input_dim, self._latent_dim, self._hidden_dims).to(self._device)
+        optimizer = torch.optim.Adam(raw_model.parameters(), lr=self._lr)
+        model: nn.Module = raw_model
 
         # 4. DataLoader
         tensor = torch.tensor(encoded.values.astype("float32"), dtype=torch.float32)
@@ -253,8 +254,8 @@ class TVAEGenerator(BaseGenerator):
                     nm_actual = optimizer.noise_multiplier  # type: ignore[attr-defined]
                     accountant.step(nm_actual, sample_rate)
 
-        # 7. Persist state
-        self._model = model
+        # 7. Persist state — always store the raw _TVAE (weights are shared with GradSampleModule)
+        self._model = raw_model
         self._preprocessor = preprocessor
         self._accountant = accountant
         self._privacy_config = privacy
