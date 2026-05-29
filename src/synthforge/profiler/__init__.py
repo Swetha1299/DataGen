@@ -2,6 +2,12 @@
 
 from synthforge.profiler.cache import SchemaCache
 from synthforge.profiler.llm_analyzer import LLMAnalyzer
-from synthforge.profiler.statistical import StatisticalProfiler
+from synthforge.profiler.statistical import StatisticalProfiler, column_summary, infer_dtype
 
-__all__ = ["LLMAnalyzer", "SchemaCache", "StatisticalProfiler"]
+__all__ = [
+    "LLMAnalyzer",
+    "SchemaCache",
+    "StatisticalProfiler",
+    "column_summary",
+    "infer_dtype",
+]

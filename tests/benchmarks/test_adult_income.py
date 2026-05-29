@@ -103,10 +103,6 @@ def test_preprocessor_on_adult_income() -> None:
     assert encoded.shape[0] == len(df)
     assert encoded.shape[1] == pre.encoded_dim
     assert not encoded.isna().any().any(), "Encoded data must not contain NaN"
-    # Continuous columns are in [0, 1]; categorical one-hot cols are exactly 0 or 1
-    cont_cols = [c for c in encoded.columns if not any(
-        c.endswith(f"__{v}") for v in ["other"] + list(encoded.columns)
-    )]
     assert (encoded >= -0.01).all().all(), "Encoded values should not be significantly negative"
 
     decoded = pre.inverse_transform(encoded)
@@ -177,8 +173,10 @@ def test_tvae_trains_on_adult_income(tmp_path: Path) -> None:
     # Age range plausible
     print(f"Synthetic age range: {synth['age'].min():.0f} – {synth['age'].max():.0f}")
 
-    # Hours-per-week range plausible (0–99 per constraint)
-    print(f"Synthetic hours/week: {synth['hours-per-week'].min():.0f} – {synth['hours-per-week'].max():.0f}")
+    # Hours-per-week range plausible (0-99 per constraint)
+    h_min = synth["hours-per-week"].min()
+    h_max = synth["hours-per-week"].max()
+    print(f"Synthetic hours/week: {h_min:.0f} - {h_max:.0f}")
 
     # No column is all-null or all-identical
     for col in synth.columns:
@@ -187,8 +185,8 @@ def test_tvae_trains_on_adult_income(tmp_path: Path) -> None:
     # Save and reload
     save_path = tmp_path / "adult_tvae"
     gen.save(save_path)
-    from synthforge.generators.tvae import TVAEGenerator as TVAE2
-    loaded = TVAE2.load(save_path)
+    from synthforge.generators.tvae import TVAEGenerator as LoadedTVAE
+    loaded = LoadedTVAE.load(save_path)
     synth2 = loaded.sample(n_synth, seed=42)
     pd.testing.assert_frame_equal(synth, synth2)
     print("Save/load roundtrip: OK")
