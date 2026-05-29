@@ -42,7 +42,7 @@ def mixed_type_df() -> pd.DataFrame:
         {
             "age": ages,
             "quantity": quantities.astype("int64"),
-            "region": pd.Categorical(regions),
+            "region": pd.Series(regions, dtype="object"),
             "is_fraud": is_fraud,
             "transaction_date": dates,
             "amount": amount_series,
