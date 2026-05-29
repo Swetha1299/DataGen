@@ -1,80 +1,292 @@
-"""Tests for quality report models and scorers — Phase 3."""
+"""Tests for Phase 3 quality scorers: fidelity, privacy risk, and utility."""
 
 from datetime import datetime
 
+import numpy as np
+import pandas as pd
 import pytest
 from pydantic import ValidationError
 
+from synthforge.quality.fidelity import FidelityScorer, _jsd, _ks, _wasserstein_normalized
+from synthforge.quality.privacy_risk import PrivacyRiskScorer, compute_dcr, compute_mia_auc
 from synthforge.quality.report import (
-    ColumnFidelityScore,
     FidelityMetrics,
     PrivacyMetrics,
     QualityReport,
+    QualityScorer,
     SemanticMetrics,
+    UtilityMetrics,
 )
+from synthforge.quality.utility import UtilityScorer
+
+# ---------------------------------------------------------------------------
+# Fixtures
+# ---------------------------------------------------------------------------
+
+RNG = np.random.default_rng(42)
 
 
-def test_quality_report_overall_score_range() -> None:
-    fidelity = FidelityMetrics(
-        per_column=[],
-        correlation_delta_mean=0.05,
-        overall_score=0.8,
-        passed=True,
-    )
-    privacy = PrivacyMetrics(
-        dcr_p5=0.15,
-        dcr_mean=0.30,
-        dcr_passed=True,
-        mia_auc=0.52,
-        mia_passed=True,
-        sample_size_used=1000,
-        overall_score=0.9,
-        passed=True,
-    )
-    semantic = SemanticMetrics(passed=True)
-    report = QualityReport(
-        run_id="test-run-001",
-        timestamp=datetime(2026, 1, 1),
-        fidelity=fidelity,
-        privacy_risk=privacy,
-        semantic=semantic,
-        overall_score=0.85,
-        pass_fail=True,
-    )
+def _real_df(n: int = 300) -> pd.DataFrame:
+    rng = np.random.default_rng(42)
+    return pd.DataFrame({
+        "age": rng.integers(18, 70, n).astype(float),
+        "income": rng.lognormal(10, 1, n),
+        "region": rng.choice(["north", "south", "east", "west"], n),
+        "label": rng.choice(["yes", "no"], n, p=[0.3, 0.7]),
+    })
+
+
+def _synth_random(n: int = 300) -> pd.DataFrame:
+    rng = np.random.default_rng(99)
+    return pd.DataFrame({
+        "age": rng.integers(18, 70, n).astype(float),
+        "income": rng.lognormal(10, 1, n),
+        "region": rng.choice(["north", "south", "east", "west"], n),
+        "label": rng.choice(["yes", "no"], n, p=[0.5, 0.5]),
+    })
+
+
+# ---------------------------------------------------------------------------
+# Raw metric helpers
+# ---------------------------------------------------------------------------
+
+
+def test_jsd_identical_distributions() -> None:
+    s = pd.Series(["a", "b", "a", "b", "c"] * 20)
+    assert _jsd(s, s) == pytest.approx(0.0, abs=1e-6)
+
+
+def test_jsd_completely_different() -> None:
+    p = pd.Series(["a"] * 50)
+    q = pd.Series(["b"] * 50)
+    assert _jsd(p, q) > 0.5
+
+
+def test_jsd_bounded_zero_one() -> None:
+    p = pd.Series(["a", "b", "c"] * 20)
+    q = pd.Series(["a", "d", "e"] * 20)
+    assert 0.0 <= _jsd(p, q) <= 1.0
+
+
+def test_ks_identical() -> None:
+    s = pd.Series(RNG.normal(0, 1, 200))
+    assert _ks(s, s) == pytest.approx(0.0, abs=1e-6)
+
+
+def test_ks_different_distributions() -> None:
+    p = pd.Series(RNG.normal(0, 1, 300))
+    q = pd.Series(RNG.normal(10, 1, 300))
+    assert _ks(p, q) > 0.5
+
+
+def test_ks_bounded_zero_one() -> None:
+    p = pd.Series(RNG.normal(0, 1, 200))
+    q = pd.Series(RNG.normal(5, 2, 200))
+    assert 0.0 <= _ks(p, q) <= 1.0
+
+
+def test_wasserstein_identical() -> None:
+    s = pd.Series(RNG.normal(0, 1, 200))
+    assert _wasserstein_normalized(s, s) == pytest.approx(0.0, abs=1e-6)
+
+
+def test_wasserstein_bounded_zero_one() -> None:
+    p = pd.Series(RNG.uniform(0, 10, 200))
+    q = pd.Series(RNG.uniform(0, 10, 200))
+    assert 0.0 <= _wasserstein_normalized(p, q) <= 1.0
+
+
+# ---------------------------------------------------------------------------
+# FidelityScorer
+# ---------------------------------------------------------------------------
+
+
+def test_fidelity_identical_data_scores_near_one() -> None:
+    real = _real_df()
+    metrics = FidelityScorer().score(real, real.copy())
+    assert metrics.overall_score >= 0.95
+    assert metrics.passed
+
+
+def test_fidelity_random_data_scores_lower_than_identical() -> None:
+    real = _real_df()
+    m_id = FidelityScorer().score(real, real.copy())
+    m_rnd = FidelityScorer().score(real, _synth_random())
+    assert m_id.overall_score > m_rnd.overall_score
+
+
+def test_fidelity_per_column_count(mixed_type_df: pd.DataFrame) -> None:
+    metrics = FidelityScorer().score(mixed_type_df, mixed_type_df.copy())
+    assert len(metrics.per_column) == len(mixed_type_df.columns)
+
+
+def test_fidelity_categorical_has_jsd() -> None:
+    real = _real_df()
+    metrics = FidelityScorer().score(real, real.copy())
+    region_col = next(c for c in metrics.per_column if c.column == "region")
+    assert region_col.jsd is not None
+    assert region_col.ks_statistic is None
+
+
+def test_fidelity_continuous_has_ks_and_wasserstein() -> None:
+    real = _real_df()
+    metrics = FidelityScorer().score(real, real.copy())
+    age_col = next(c for c in metrics.per_column if c.column == "age")
+    assert age_col.ks_statistic is not None
+    assert age_col.wasserstein is not None
+    assert age_col.jsd is None
+
+
+def test_fidelity_correlation_delta_zero_for_identical() -> None:
+    real = _real_df()
+    metrics = FidelityScorer().score(real, real.copy())
+    assert metrics.correlation_delta_mean == pytest.approx(0.0, abs=1e-6)
+
+
+def test_fidelity_score_in_range() -> None:
+    real = _real_df()
+    metrics = FidelityScorer().score(real, _synth_random())
+    assert 0.0 <= metrics.overall_score <= 1.0
+
+
+def test_fidelity_returns_fidelity_metrics_type() -> None:
+    real = _real_df()
+    assert isinstance(FidelityScorer().score(real, real.copy()), FidelityMetrics)
+
+
+# ---------------------------------------------------------------------------
+# DCR / MIA helpers
+# ---------------------------------------------------------------------------
+
+
+def test_dcr_zero_for_identical_data() -> None:
+    arr = RNG.random((100, 5)).astype(float)
+    assert compute_dcr(arr, arr).mean() == pytest.approx(0.0, abs=1e-6)
+
+
+def test_dcr_positive_for_far_data() -> None:
+    real = RNG.random((200, 5)).astype(float)
+    synth = RNG.random((200, 5)).astype(float) + 10.0
+    assert compute_dcr(real, synth).mean() > 1.0
+
+
+def test_mia_auc_near_half_for_same_distribution() -> None:
+    # Different samples from the same distribution → classifier can't distinguish → AUC ≈ 0.5
+    real = np.random.default_rng(1).random((300, 5)).astype(float)
+    synth = np.random.default_rng(2).random((300, 5)).astype(float)
+    auc = compute_mia_auc(real, synth)
+    assert 0.3 <= auc <= 0.75
+
+
+def test_mia_auc_high_for_clearly_separable() -> None:
+    real = RNG.random((200, 5)).astype(float)
+    synth = RNG.random((200, 5)).astype(float) + 5.0
+    assert compute_mia_auc(real, synth) > 0.80
+
+
+# ---------------------------------------------------------------------------
+# PrivacyRiskScorer
+# ---------------------------------------------------------------------------
+
+
+def test_privacy_returns_privacy_metrics_type() -> None:
+    result = PrivacyRiskScorer(sample_size=100).score(_real_df(), _synth_random())
+    assert isinstance(result, PrivacyMetrics)
+
+
+def test_privacy_score_in_range() -> None:
+    result = PrivacyRiskScorer(sample_size=100).score(_real_df(), _synth_random())
+    assert 0.0 <= result.overall_score <= 1.0
+
+
+def test_privacy_dcr_non_negative() -> None:
+    result = PrivacyRiskScorer(sample_size=100).score(_real_df(), _synth_random())
+    assert result.dcr_mean >= 0.0
+    assert result.dcr_p5 >= 0.0
+
+
+def test_privacy_mia_bounded() -> None:
+    result = PrivacyRiskScorer(sample_size=100).score(_real_df(), _synth_random())
+    assert 0.0 <= result.mia_auc <= 1.0
+
+
+def test_privacy_sample_size_capped() -> None:
+    result = PrivacyRiskScorer(sample_size=50).score(_real_df(500), _synth_random(500))
+    assert result.sample_size_used == 50
+
+
+# ---------------------------------------------------------------------------
+# UtilityScorer
+# ---------------------------------------------------------------------------
+
+
+def test_utility_returns_utility_metrics_type() -> None:
+    real = _real_df(200)
+    train, test = real.iloc[:150], real.iloc[150:]
+    result = UtilityScorer().score(_synth_random(150), train, test, "label")
+    assert isinstance(result, UtilityMetrics)
+
+
+def test_utility_aucs_in_range() -> None:
+    real = _real_df(200)
+    train, test = real.iloc[:150], real.iloc[150:]
+    result = UtilityScorer().score(_synth_random(150), train, test, "label")
+    assert 0.0 <= result.tstr_auc <= 1.0
+    assert 0.0 <= result.trtr_auc <= 1.0
+
+
+def test_utility_ratio_near_one_for_identical_synthetic() -> None:
+    real = _real_df(300)
+    train, test = real.iloc[:200], real.iloc[200:]
+    result = UtilityScorer().score(train.copy(), train, test, "label")
+    assert result.ratio == pytest.approx(1.0, abs=0.15)
+
+
+def test_utility_overall_score_capped_at_one() -> None:
+    real = _real_df(200)
+    train, test = real.iloc[:150], real.iloc[150:]
+    result = UtilityScorer().score(train.copy(), train, test, "label")
+    assert result.overall_score <= 1.0
+
+
+# ---------------------------------------------------------------------------
+# QualityScorer orchestration
+# ---------------------------------------------------------------------------
+
+
+def test_quality_scorer_returns_report() -> None:
+    real = _real_df(200)
+    report = QualityScorer().score(real, _synth_random(200))
+    assert isinstance(report, QualityReport)
+
+
+def test_quality_scorer_overall_in_range() -> None:
+    real = _real_df(200)
+    report = QualityScorer().score(real, _synth_random(200))
     assert 0.0 <= report.overall_score <= 1.0
 
 
+def test_quality_scorer_no_utility_without_test_set() -> None:
+    real = _real_df(200)
+    report = QualityScorer().score(real, _synth_random(200))
+    assert report.utility is None
+
+
+def test_quality_scorer_with_utility() -> None:
+    real = _real_df(300)
+    train, test = real.iloc[:200], real.iloc[200:]
+    report = QualityScorer().score(train, _synth_random(200), real_test=test, target_column="label")
+    assert report.utility is not None
+
+
 def test_quality_report_invalid_score_raises() -> None:
-    fidelity = FidelityMetrics(
-        per_column=[], correlation_delta_mean=0.0, overall_score=0.8, passed=True
-    )
-    privacy = PrivacyMetrics(
-        dcr_p5=0.1, dcr_mean=0.2, dcr_passed=True,
-        mia_auc=0.51, mia_passed=True,
-        sample_size_used=100, overall_score=0.9, passed=True,
-    )
     with pytest.raises(ValidationError):
         QualityReport(
             run_id="x",
-            timestamp=datetime(2026, 1, 1),
-            fidelity=fidelity,
-            privacy_risk=privacy,
-            semantic=SemanticMetrics(),
-            overall_score=1.5,   # out of range
+            timestamp=datetime.utcnow(),
+            fidelity=FidelityScorer().score(_real_df(50), _synth_random(50)),
+            privacy_risk=PrivacyRiskScorer(sample_size=30).score(_real_df(50), _synth_random(50)),
+            semantic=SemanticMetrics(passed=True, sample_size=0),
+            overall_score=1.5,
             pass_fail=True,
         )
-
-
-def test_column_fidelity_score_fields() -> None:
-    score = ColumnFidelityScore(
-        column="amount", dtype="continuous",
-        ks_statistic=0.12, wasserstein=0.08,
-        missing_rate_delta=0.01, score=0.88,
-    )
-    assert score.jsd is None
-    assert score.ks_statistic == pytest.approx(0.12)
-
-
-@pytest.mark.skip(reason="FidelityScorer not yet implemented — Phase 3")
-def test_fidelity_scorer_end_to_end() -> None:
-    pass

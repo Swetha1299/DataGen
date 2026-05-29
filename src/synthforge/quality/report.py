@@ -1,10 +1,21 @@
-"""Quality report Pydantic models and report assembly — scorer implemented in Phase 3."""
+"""Quality report Pydantic models and QualityScorer orchestrator."""
 
+import uuid
 from datetime import datetime
+from pathlib import Path
+from typing import TYPE_CHECKING
 
 from pydantic import BaseModel, Field, model_validator
 
 from synthforge.core.types import SeverityLevel
+
+if TYPE_CHECKING:
+    import pandas as pd
+
+    from synthforge.core.schema import SchemaProfile
+    from synthforge.quality.fidelity import FidelityScorer
+    from synthforge.quality.privacy_risk import PrivacyRiskScorer
+    from synthforge.quality.utility import UtilityScorer
 
 # ---------------------------------------------------------------------------
 # Fidelity
@@ -116,3 +127,141 @@ class QualityReport(BaseModel):
         if not 0.0 <= self.overall_score <= 1.0:
             raise ValueError(f"overall_score must be in [0, 1], got {self.overall_score}")
         return self
+
+
+# ---------------------------------------------------------------------------
+# QualityScorer — orchestrates all three scorers and logs to MLflow
+# ---------------------------------------------------------------------------
+
+
+class QualityScorer:
+    """Run all quality scorers and assemble a QualityReport.
+
+    Parameters
+    ----------
+    weights:          Score weights for fidelity/privacy/utility (must sum to 1).
+    fidelity_scorer:  Optional pre-configured FidelityScorer.
+    privacy_scorer:   Optional pre-configured PrivacyRiskScorer.
+    utility_scorer:   Optional pre-configured UtilityScorer.
+    log_to_mlflow:    Whether to log metrics to the active MLflow run.
+    """
+
+    def __init__(
+        self,
+        weights: dict[str, float] | None = None,
+        fidelity_scorer: "FidelityScorer | None" = None,
+        privacy_scorer: "PrivacyRiskScorer | None" = None,
+        utility_scorer: "UtilityScorer | None" = None,
+        log_to_mlflow: bool = False,
+    ) -> None:
+        from synthforge.quality.fidelity import FidelityScorer
+        from synthforge.quality.privacy_risk import PrivacyRiskScorer
+        from synthforge.quality.utility import UtilityScorer
+
+        self._weights = weights or DEFAULT_WEIGHTS
+        self._fidelity = fidelity_scorer or FidelityScorer()
+        self._privacy = privacy_scorer or PrivacyRiskScorer()
+        self._utility = utility_scorer or UtilityScorer()
+        self._log_mlflow = log_to_mlflow
+
+    def score(
+        self,
+        real_train: "pd.DataFrame",
+        synthetic: "pd.DataFrame",
+        real_test: "pd.DataFrame | None" = None,
+        target_column: str | None = None,
+        schema: "SchemaProfile | None" = None,
+        output_dir: Path | None = None,
+    ) -> QualityReport:
+        """Run all scorers and return a QualityReport.
+
+        Parameters
+        ----------
+        real_train:     Real training data (used for fidelity + privacy scoring).
+        synthetic:      Generated synthetic data.
+        real_test:      Held-out real data for TSTR utility scoring (optional).
+        target_column:  Column name used as label in TSTR (required if real_test given).
+        schema:         SchemaProfile for semantic validator context (optional).
+        output_dir:     If given, write Evidently HTML report here (optional).
+        """
+        # --- Fidelity ---
+        fidelity = self._fidelity.score(real_train, synthetic, output_dir=output_dir)
+
+        # --- Privacy risk ---
+        privacy = self._privacy.score(real_train, synthetic)
+
+        # --- Utility (TSTR) ---
+        utility: UtilityMetrics | None = None
+        if real_test is not None and target_column is not None:
+            utility = self._utility.score(
+                synthetic_train=synthetic,
+                real_train=real_train,
+                real_test=real_test,
+                target_column=target_column,
+            )
+
+        # --- Semantic (skip if no schema; LLM unavailable degrades gracefully) ---
+        from synthforge.quality.report import SemanticMetrics
+        if schema is not None:
+            from synthforge.quality.semantic import SemanticValidator
+            semantic = SemanticValidator().validate(synthetic, schema)
+        else:
+            semantic = SemanticMetrics(passed=True, sample_size=0)
+
+        # --- Composite score ---
+        w = self._weights
+        components: list[float] = [
+            w.get("fidelity", 0.40) * fidelity.overall_score,
+            w.get("privacy", 0.40) * privacy.overall_score,
+        ]
+        if utility is not None:
+            components.append(w.get("utility", 0.20) * utility.overall_score)
+        else:
+            # redistribute utility weight to fidelity + privacy
+            scale = 1.0 / (1.0 - w.get("utility", 0.20))
+            components = [c * scale for c in components]
+
+        overall = float(min(sum(components), 1.0))
+        pass_fail = fidelity.passed and privacy.passed and (utility is None or utility.passed)
+
+        report = QualityReport(
+            run_id=str(uuid.uuid4()),
+            timestamp=datetime.utcnow(),
+            fidelity=fidelity,
+            privacy_risk=privacy,
+            utility=utility,
+            semantic=semantic,
+            overall_score=overall,
+            pass_fail=pass_fail,
+        )
+
+        if self._log_mlflow:
+            self._log_to_mlflow(report)
+
+        return report
+
+    # ------------------------------------------------------------------
+    # MLflow logging
+    # ------------------------------------------------------------------
+
+    def _log_to_mlflow(self, report: QualityReport) -> None:
+        try:
+            import mlflow
+
+            mlflow.log_metrics({
+                "quality/overall": report.overall_score,
+                "quality/fidelity": report.fidelity.overall_score,
+                "quality/fidelity_corr_delta": report.fidelity.correlation_delta_mean,
+                "quality/privacy": report.privacy_risk.overall_score,
+                "quality/privacy_dcr_p5": report.privacy_risk.dcr_p5,
+                "quality/privacy_mia_auc": report.privacy_risk.mia_auc,
+            })
+            if report.utility is not None:
+                mlflow.log_metrics({
+                    "quality/utility_tstr": report.utility.tstr_auc,
+                    "quality/utility_trtr": report.utility.trtr_auc,
+                    "quality/utility_ratio": report.utility.ratio,
+                })
+            mlflow.log_dict(report.model_dump(mode="json"), "quality_report.json")
+        except Exception:
+            pass  # MLflow errors are non-fatal
