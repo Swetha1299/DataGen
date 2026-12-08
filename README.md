@@ -8,7 +8,7 @@ SynthForge trains a Tabular VAE (TVAE) on your real data and generates statistic
 
 ## Features
 
-- **DP-SGD model training** — Opacus with Rényi DP accounting; configurable ε / δ budget, checked before training starts. Covers model training only, not preprocessing: see [Privacy scope](#privacy-scope)
+- **Differentially private generation** — DP preprocessing statistics plus DP-SGD training (Opacus, Rényi DP accounting); configurable ε / δ budget, checked before training starts. The synthetic rows are (ε, δ)-DP; reports and metadata are not: see [Privacy scope](#privacy-scope)
 - **LLM-assisted schema analysis** — Anthropic or OpenAI auto-detected from env; the prompt carries only column names, types and counts (no data values); SQLite cache avoids repeat calls
 - **Multi-dimensional quality scoring** — Jensen-Shannon fidelity, DCR and a real-vs-synthetic detection AUC for privacy risk, TSTR/TRTR utility, optional LLM semantic validator
 - **Hard output guarantees** — row count, column schema, DP budget, and memorisation guard enforced before any bytes are written
@@ -21,13 +21,17 @@ SynthForge trains a Tabular VAE (TVAE) on your real data and generates statistic
 
 Read this before relying on the reported ε.
 
-- **ε covers model training only.** DP-SGD adds noise to the gradients that train the TVAE. The `epsilon_spent` figure is for that step alone.
-- **Preprocessing is not differentially private.** Before training, the preprocessor learns from the raw data without noise:
-  - every category of a column with 50 or fewer categories, including one held by a single person;
-  - the exact minimum and maximum of integer and date columns;
-  - quantile landmarks of numeric columns. With 1,000 rows or fewer, every real value is a landmark.
+With `mechanism: dp_sgd`, everything the generator learns from the data is differentially private, so the **synthetic rows** are (ε, δ)-DP. The budget is split in two and added up (basic composition):
 
-  These are stored with the model and can appear in the output. A rare category, or one person's exact extreme value, can be reproduced. **The synthetic output as a whole is therefore not (ε, δ)-differentially private.**
+- **Preprocessing** gets `preprocessing_epsilon_fraction` of ε (default 10%) and half of δ, shared evenly across the columns that need it:
+  - categories come from a noisy, thresholded count, so a category held by one or a few people is dropped (it becomes `other`);
+  - numeric ranges come from a noisy histogram over fixed power-of-two bins, and date ranges from noisy per-year counts, so a lone outlier does not set the range. Values are scaled linearly within the range; the ranges are loose by up to a factor of 2;
+  - every column gets a missing-value indicator, so whether a column has nulls is not revealed.
+- **DP-SGD training** gets the rest of ε and the other half of δ.
+
+`epsilon_spent` is the total of both. To spend less budget and get tighter ranges, give known values in the config: `privacy.public_bounds: {salary: [0, 250000]}` and `privacy.public_categories: {department: [Sales, Ops, R&D]}`. Columns listed there cost nothing. Real `bool` columns are always treated as public.
+
+**Not covered by ε:** anything else computed from the real data and written next to the synthetic rows. That includes the schema profile (row count, null rates, distinct-value counts), the quality reports (fidelity, DCR, detection AUC, utility), and the counts sent to the LLM. Share those only with people who may see aggregate facts about the real data. The noise uses NumPy's floating-point Laplace sampler, which is fine for this use but not hardened against floating-point side channels.
 - **Only `mechanism: dp_sgd` adds noise.** `pate` is accepted by the config but not implemented: training runs without DP. With `mechanism: none`, `epsilon_spent` is reported as 0.0, which means "no DP", not "no privacy loss".
 - **`mia_auc` is not a membership inference attack.** It measures how well a classifier tells real rows from synthetic rows (a detection test). It does not test whether specific training records can be identified.
 
@@ -211,6 +215,9 @@ privacy:
   delta: null            # null → auto = 1/n²
   max_grad_norm: 1.0     # gradient clipping norm
   noise_multiplier: null # null → auto-tuned by Opacus
+  preprocessing_epsilon_fraction: 0.1  # share of ε for DP preprocessing statistics
+  public_bounds: {}      # {column: [low, high]} known numeric ranges (no budget)
+  public_categories: {}  # {column: [values]} known categories (no budget)
 ```
 
 ---

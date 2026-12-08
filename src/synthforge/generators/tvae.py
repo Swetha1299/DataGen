@@ -27,7 +27,7 @@ from synthforge.core.config import PrivacyConfig
 from synthforge.core.exceptions import GeneratorNotFittedError
 from synthforge.core.schema import SchemaProfile
 from synthforge.generators.base import BaseGenerator
-from synthforge.generators.preprocessing import Preprocessor
+from synthforge.generators.preprocessing import DPPreprocessing, Preprocessor
 from synthforge.privacy.accountant import DPAccountant, compute_delta, compute_noise_multiplier
 
 # ---------------------------------------------------------------------------
@@ -173,6 +173,8 @@ class TVAEGenerator(BaseGenerator):
         self._accountant: DPAccountant | None = None
         self._privacy_config: PrivacyConfig | None = None
         self._delta: float | None = None
+        self._train_delta: float | None = None
+        self._pre_epsilon: float = 0.0
         self._device = torch.device("cpu")
 
     # ------------------------------------------------------------------
@@ -188,20 +190,36 @@ class TVAEGenerator(BaseGenerator):
         """Fit the TVAE on *data* under the given *privacy* config."""
         _set_seed(42)
 
-        # 1. Preprocess
-        preprocessor = Preprocessor()
-        encoded = preprocessor.fit_transform(data, schema)
-        input_dim = encoded.shape[1]
-
-        # 2. DP budget validation (raises before touching the model)
+        # 1. Split the privacy budget and validate it before reading any values.
+        #    DP-SGD gets (1 - f)·ε and δ/2; preprocessing statistics get f·ε and δ/2.
+        #    Basic composition: total spent = preprocessing + training.
         n = len(data)
         delta = privacy.delta if privacy.delta is not None else compute_delta(n)
         accountant = DPAccountant()
+        use_dp = privacy.mechanism == "dp_sgd"
+        train_privacy = privacy
+        dp_pre: DPPreprocessing | None = None
 
+        if use_dp:
+            eps_pre = privacy.epsilon * privacy.preprocessing_epsilon_fraction
+            train_privacy = privacy.model_copy(
+                update={"epsilon": privacy.epsilon - eps_pre, "delta": delta / 2.0}
+            )
+            dp_pre = DPPreprocessing(
+                epsilon=eps_pre,
+                delta=delta / 2.0,
+                public_bounds=privacy.public_bounds,
+                public_categories=privacy.public_categories,
+            )
         if privacy.mechanism != "none":
             accountant.validate_budget(
-                privacy, dataset_size=n, batch_size=self._batch_size, epochs=self._epochs
+                train_privacy, dataset_size=n, batch_size=self._batch_size, epochs=self._epochs
             )
+
+        # 2. Preprocess (differentially private when DP-SGD is on)
+        preprocessor = Preprocessor()
+        encoded = preprocessor.fit_transform(data, schema, dp=dp_pre)
+        input_dim = encoded.shape[1]
 
         # 3. Build model — keep raw_model reference for sampling after Opacus wrapping
         raw_model = _TVAE(input_dim, self._latent_dim, self._hidden_dims).to(self._device)
@@ -220,10 +238,11 @@ class TVAEGenerator(BaseGenerator):
         # 5. Opacus DP-SGD wrapping (only when DP is enabled)
         if privacy.mechanism == "dp_sgd":
             nm = (
-                privacy.noise_multiplier
-                if privacy.noise_multiplier is not None
+                train_privacy.noise_multiplier
+                if train_privacy.noise_multiplier is not None
                 else compute_noise_multiplier(
-                    privacy, dataset_size=n, batch_size=self._batch_size, epochs=self._epochs
+                    train_privacy, dataset_size=n, batch_size=self._batch_size,
+                    epochs=self._epochs,
                 )
             )
             privacy_engine = PrivacyEngine()
@@ -260,6 +279,8 @@ class TVAEGenerator(BaseGenerator):
         self._accountant = accountant
         self._privacy_config = privacy
         self._delta = delta
+        self._train_delta = train_privacy.delta if use_dp else delta
+        self._pre_epsilon = preprocessor.dp_epsilon_spent
         self._mark_fitted()
 
     def sample(self, n: int, seed: int) -> pd.DataFrame:
@@ -321,7 +342,11 @@ class TVAEGenerator(BaseGenerator):
 
     @property
     def epsilon_spent(self) -> float | None:
-        """Actual ε consumed during training, or None if not yet fitted."""
-        if self._accountant is None or self._delta is None:
+        """Total ε consumed (preprocessing + DP-SGD training), or None if not fitted.
+
+        It is paired with the total δ (``self._delta``): half for preprocessing,
+        half for training.
+        """
+        if self._accountant is None or self._train_delta is None:
             return None
-        return self._accountant.compute_epsilon(self._delta)
+        return self._pre_epsilon + self._accountant.compute_epsilon(self._train_delta)

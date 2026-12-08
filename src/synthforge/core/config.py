@@ -18,6 +18,19 @@ class PrivacyConfig(BaseModel):
     delta: float | None = None          # None → auto-computed as 1/n² at training time
     max_grad_norm: float = 1.0
     noise_multiplier: float | None = None  # None → auto-tuned by Opacus to hit target epsilon
+    # Share of epsilon (and half of delta) spent on DP preprocessing statistics
+    # (categories, value ranges); the rest goes to DP-SGD training.
+    preprocessing_epsilon_fraction: float = 0.1
+    # Public metadata: columns listed here cost no budget and get exact settings.
+    public_bounds: dict[str, tuple[float, float]] = Field(default_factory=dict)
+    public_categories: dict[str, list[str]] = Field(default_factory=dict)
+
+    @field_validator("preprocessing_epsilon_fraction")
+    @classmethod
+    def fraction_in_open_unit_interval(cls, v: float) -> float:
+        if not 0.0 < v < 1.0:
+            raise ValueError("preprocessing_epsilon_fraction must be in (0, 1)")
+        return v
 
     @field_validator("epsilon")
     @classmethod
