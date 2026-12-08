@@ -39,6 +39,12 @@ With `mechanism: dp_sgd`, everything the generator learns from the data is diffe
 
 Columns flagged as **direct identifiers** (`pii_type: direct_identifier`, such as names, emails and account numbers) are left out of training. The output keeps the column, filled with placeholders: `1, 2, 3, …` for integer columns, `"<email>_000001"`-style strings otherwise. Quasi-identifiers and sensitive attributes are trained on and protected by DP. Set `privacy.pii_handling: keep` to train on direct identifiers too.
 
+Because these flags come from the LLM, how well it finds identifiers matters. `evals/schema_pii/` holds 27 labelled columns across three tables and a script that scores precision, recall, direct-identifier recall and type accuracy per model. It calls the APIs, so run it yourself; no results are published here yet:
+
+```bash
+python evals/schema_pii/run.py --models claude-sonnet-4-6,claude-haiku-4-5,gpt-4o
+```
+
 ### Not built yet
 
 - **CTGAN** — `generator: ctgan` is accepted but raises `NotImplementedError`.
@@ -244,7 +250,7 @@ pytest --cov=synthforge --cov-report=term-missing
 mypy src
 
 # Lint
-ruff check src tests
+ruff check src tests evals
 ```
 
 ---

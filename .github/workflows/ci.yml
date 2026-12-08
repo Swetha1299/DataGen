@@ -17,7 +17,7 @@ jobs:
           python-version: "3.11"
           cache: pip
       - run: pip install ruff
-      - run: ruff check src tests
+      - run: ruff check src tests evals
 
   typecheck:
     name: Type check (mypy)

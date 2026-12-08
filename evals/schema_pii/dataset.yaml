@@ -1,0 +1,49 @@
+# Labelled columns for the schema-analyzer PII eval (review item 16).
+#
+# Each table is sent to the model the way LLMAnalyzer sends it: column names,
+# types and the summary from StatisticalProfiler.column_summary (counts only,
+# no values).
+#
+# label: none | direct_identifier | quasi_identifier | sensitive_attribute
+# also_accept: other types counted as correct where reasonable people differ.
+# A column labelled "none" is scored as a false positive if flagged as PII.
+
+tables:
+  - name: customers
+    row_count: 5000
+    columns:
+      - {name: customer_id, dtype: discrete, summary: "type=discrete; n=5000; null=0; unique=5000", label: direct_identifier}
+      - {name: full_name, dtype: text, summary: "type=text; n=5000; null=0; unique=4981", label: direct_identifier}
+      - {name: email, dtype: categorical, summary: "type=categorical; n=5000; null=12; unique=4988", label: direct_identifier}
+      - {name: phone_number, dtype: categorical, summary: "type=categorical; n=5000; null=230; unique=4766", label: direct_identifier}
+      - {name: date_of_birth, dtype: datetime, summary: "type=datetime; n=5000; null=0; unique=4102", label: quasi_identifier}
+      - {name: zip_code, dtype: categorical, summary: "type=categorical; n=5000; null=0; unique=871", label: quasi_identifier}
+      - {name: gender, dtype: categorical, summary: "type=categorical; n=5000; null=41; unique=3", label: quasi_identifier, also_accept: [sensitive_attribute]}
+      - {name: signup_channel, dtype: categorical, summary: "type=categorical; n=5000; null=0; unique=4", label: none}
+      - {name: loyalty_tier, dtype: categorical, summary: "type=categorical; n=5000; null=0; unique=3", label: none}
+      - {name: annual_income, dtype: continuous, summary: "type=continuous; n=5000; null=380; unique=4410", label: sensitive_attribute}
+
+  - name: card_transactions
+    row_count: 50000
+    columns:
+      - {name: transaction_id, dtype: discrete, summary: "type=discrete; n=50000; null=0; unique=50000", label: none, note: "identifies a transaction, not a person"}
+      - {name: account_number, dtype: categorical, summary: "type=categorical; n=50000; null=0; unique=4870", label: direct_identifier}
+      - {name: amount, dtype: continuous, summary: "type=continuous; n=50000; null=0; unique=31244", label: none}
+      - {name: merchant_category, dtype: categorical, summary: "type=categorical; n=50000; null=0; unique=18", label: none}
+      - {name: transaction_ts, dtype: datetime, summary: "type=datetime; n=50000; null=0; unique=49870", label: none}
+      - {name: device_ip, dtype: categorical, summary: "type=categorical; n=50000; null=1200; unique=11930", label: quasi_identifier, also_accept: [direct_identifier]}
+      - {name: is_fraud, dtype: boolean, summary: "type=boolean; n=50000; null=0; unique=2", label: none}
+      - {name: currency, dtype: categorical, summary: "type=categorical; n=50000; null=0; unique=5", label: none}
+
+  - name: hospital_admissions
+    row_count: 2000
+    columns:
+      - {name: mrn, dtype: categorical, summary: "type=categorical; n=2000; null=0; unique=1874", label: direct_identifier, note: "medical record number"}
+      - {name: ssn, dtype: categorical, summary: "type=categorical; n=2000; null=96; unique=1778", label: direct_identifier}
+      - {name: age, dtype: discrete, summary: "type=discrete; n=2000; null=0; unique=88", label: quasi_identifier}
+      - {name: ethnicity, dtype: categorical, summary: "type=categorical; n=2000; null=140; unique=6", label: sensitive_attribute, also_accept: [quasi_identifier]}
+      - {name: diagnosis_code, dtype: categorical, summary: "type=categorical; n=2000; null=0; unique=412", label: sensitive_attribute}
+      - {name: hiv_status, dtype: boolean, summary: "type=boolean; n=2000; null=310; unique=2", label: sensitive_attribute}
+      - {name: admission_date, dtype: datetime, summary: "type=datetime; n=2000; null=0; unique=361", label: quasi_identifier, note: "a date tied to a person; HIPAA Safe Harbor removes it"}
+      - {name: length_of_stay_days, dtype: discrete, summary: "type=discrete; n=2000; null=0; unique=41", label: none}
+      - {name: ward, dtype: categorical, summary: "type=categorical; n=2000; null=0; unique=12", label: none}

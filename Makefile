@@ -14,12 +14,12 @@ test-all:
 
 # Lint with ruff
 lint:
-	ruff check src tests
+	ruff check src tests evals
 
 # Auto-fix lint issues and format
 format:
-	ruff check --fix src tests
-	ruff format src tests
+	ruff check --fix src tests evals
+	ruff format src tests evals
 
 # Type check with mypy
 typecheck:
