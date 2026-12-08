@@ -1,6 +1,6 @@
 """TVAE (Tabular Variational Autoencoder) with DP-SGD via Opacus.
 
-Architecture (plan.md Phase 1 Week 4-5):
+Architecture:
   Encoder: input_dim → [256, 128] → (mu, log_sigma²) of latent dim=128
   Decoder: latent_dim → [128, 256] → output_dim
   Loss: ELBO = reconstruction + KL divergence

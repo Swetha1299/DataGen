@@ -1,17 +1,39 @@
-"""Integration tests for the LLM schema profiler — Phase 2.
+"""Live test of the LLM schema analyzer.
 
-Requires a live API key. Excluded from CI by default via @pytest.mark.llm.
-Run manually with: pytest -m llm
+Needs ANTHROPIC_API_KEY or OPENAI_API_KEY and makes one real API call.
+Marked llm, so CI's `-m "not llm"` excludes it. Run with: pytest -m llm
 """
 
+import os
+import warnings
+
+import pandas as pd
 import pytest
 
+from synthforge.core.exceptions import LLMUnavailableWarning
+from synthforge.profiler.llm_analyzer import LLMAnalyzer
+from synthforge.profiler.statistical import StatisticalProfiler
 
-@pytest.mark.llm
-def test_llm_analyzer_returns_valid_schema_profile() -> None:
-    pytest.skip("LLMAnalyzer not yet implemented — Phase 2")
+pytestmark = [
+    pytest.mark.llm,
+    pytest.mark.skipif(
+        not (os.environ.get("ANTHROPIC_API_KEY") or os.environ.get("OPENAI_API_KEY")),
+        reason="needs ANTHROPIC_API_KEY or OPENAI_API_KEY",
+    ),
+]
 
 
-@pytest.mark.llm
-def test_llm_analyzer_cache_hit_skips_api_call() -> None:
-    pytest.skip("SchemaCache not yet implemented — Phase 2")
+def test_llm_analyzer_flags_an_email_column() -> None:
+    df = pd.DataFrame({
+        "customer_email": [f"user{i}@example.com" for i in range(50)],
+        "order_total": [float(i) * 3.5 for i in range(50)],
+    })
+    profile = StatisticalProfiler().profile(df)
+
+    with warnings.catch_warnings():
+        warnings.simplefilter("error", LLMUnavailableWarning)  # a failed call fails the test
+        out = LLMAnalyzer().analyze(profile, data=df)
+
+    email = next(c for c in out.columns if c.name == "customer_email")
+    assert email.is_pii and email.pii_type == "direct_identifier"
+    assert email.semantic_description

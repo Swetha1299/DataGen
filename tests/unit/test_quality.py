@@ -1,4 +1,4 @@
-"""Tests for Phase 3 quality scorers: fidelity, privacy risk, and utility."""
+"""Tests for the quality scorers: fidelity, privacy risk, and utility."""
 
 from datetime import UTC, datetime
 

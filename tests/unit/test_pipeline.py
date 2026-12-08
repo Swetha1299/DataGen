@@ -1,4 +1,4 @@
-"""Tests for Phase 4: output package, guarantee enforcement, pipeline runner, CLI."""
+"""Tests for the output package, guarantee enforcement, pipeline runner and CLI."""
 
 from __future__ import annotations
 

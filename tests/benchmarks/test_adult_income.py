@@ -3,8 +3,8 @@
 Gate 1 check: TVAE trains on Adult Income, generates synthetic data,
 and basic quality metrics (marginal distributions, class balance) are reported.
 
-Full TSTR/detection scoring is a Phase 3 task. This suite validates the pipeline
-works end-to-end on a real benchmark dataset.
+TSTR and detection scoring are done by the quality scorers, not here. This suite
+checks that the pipeline works end-to-end on a real benchmark dataset.
 
 Run with: pytest tests/benchmarks/test_adult_income.py -v -s
 """
@@ -167,7 +167,7 @@ def test_tvae_trains_on_adult_income(tmp_path: Path) -> None:
     print(f"Original minority ({minority_class}) rate:  {orig_minority_rate:.3f}")
     print(f"Synthetic minority rate:                    {synth_minority_rate:.3f}")
     # Loose threshold: 30-epoch smoke test with DP noise is not a full quality eval.
-    # Phase 3 TSTR/detection scoring is the correct quality gate.
+    # The quality scorers (TSTR, detection) are the real quality gate.
     assert abs(synth_minority_rate - orig_minority_rate) < 0.30
 
     # Age range plausible
@@ -195,7 +195,7 @@ def test_tvae_trains_on_adult_income(tmp_path: Path) -> None:
 
 
 # ---------------------------------------------------------------------------
-# Phase 5: Full pipeline benchmark via PipelineRunner
+# Full pipeline benchmark via PipelineRunner
 # ---------------------------------------------------------------------------
 
 

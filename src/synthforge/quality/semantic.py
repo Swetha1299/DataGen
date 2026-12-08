@@ -1,4 +1,4 @@
-"""LLM-based semantic (plausibility) validator — Week 9.
+"""LLM-based semantic (plausibility) validator.
 
 Samples synthetic rows and asks the LLM to flag implausible combinations
 (e.g., negative ages, impossible amounts for a given merchant category).
