@@ -89,14 +89,14 @@ class SemanticValidator:
         model: str | None = None,
     ) -> None:
         from synthforge.profiler.llm_analyzer import (
-            _ANTHROPIC_PII_MODEL,
-            _OPENAI_PII_MODEL,
+            _ANTHROPIC_FAST_MODEL,
+            _OPENAI_FAST_MODEL,
             _detect_provider,
         )
 
         self._provider = _detect_provider() if provider == "auto" else provider
         self._model = model or (
-            _ANTHROPIC_PII_MODEL if self._provider == "anthropic" else _OPENAI_PII_MODEL
+            _ANTHROPIC_FAST_MODEL if self._provider == "anthropic" else _OPENAI_FAST_MODEL
         )
 
     def validate(

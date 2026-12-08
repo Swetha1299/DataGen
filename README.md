@@ -32,7 +32,7 @@ With `mechanism: dp_sgd`, everything the generator learns from the data is diffe
 `epsilon_spent` is the total of both. To spend less budget and get tighter ranges, give known values in the config: `privacy.public_bounds: {salary: [0, 250000]}` and `privacy.public_categories: {department: [Sales, Ops, R&D]}`. Columns listed there cost nothing. Real `bool` columns are always treated as public.
 
 **Not covered by ε:** anything else computed from the real data and written next to the synthetic rows. That includes the schema profile (row count, null rates, distinct-value counts), the quality reports (fidelity, DCR, detection AUC, utility), and the counts sent to the LLM. Share those only with people who may see aggregate facts about the real data. The noise uses NumPy's floating-point Laplace sampler, which is fine for this use but not hardened against floating-point side channels.
-- **Only `mechanism: dp_sgd` adds noise.** `pate` is accepted by the config but not implemented: training runs without DP. With `mechanism: none`, `epsilon_spent` is reported as 0.0, which means "no DP", not "no privacy loss".
+- **Only `mechanism: dp_sgd` adds noise.** With `mechanism: none`, `epsilon_spent` is reported as 0.0, which means "no DP", not "no privacy loss".
 - **`detection_auc` (formerly `mia_auc`) is not a membership inference attack.** It measures how well a classifier tells real rows from synthetic rows (a detection test). It does not test whether specific training records can be identified.
 
 ### PII handling
@@ -47,8 +47,9 @@ python evals/schema_pii/run.py --models claude-sonnet-4-6,claude-haiku-4-5,gpt-4
 
 ### Not built yet
 
-- **CTGAN** — `generator: ctgan` is accepted but raises `NotImplementedError`.
-- **Standalone PII detection** — PII flags come only from the LLM schema analysis (or a `schema_profile` you supply). With `--no-llm` or no API key, nothing is flagged. The standalone `PIIDetector` is a stub.
+- **CTGAN** — not implemented; `generator: ctgan` is rejected when the config is loaded.
+- **PATE** — not implemented; `mechanism: pate` is rejected when the config is loaded.
+- **PII detection without an LLM** — PII flags come only from the LLM schema analysis (or a `schema_profile` you supply). With `--no-llm` or no API key, nothing is flagged.
 
 ---
 
@@ -215,13 +216,13 @@ One measured run: 30 epochs, a pipeline smoke test (May 2026, CPU). No full 300-
 
 ```yaml
 # GenerationConfig fields
-generator: tvae          # tvae | auto (ctgan is not built yet)
+generator: tvae          # tvae | auto
 n_samples: 10000         # rows to generate
 seed: 42
 schema_profile: null     # null → run profiler; or an inline schema profile (not a file path)
 
 privacy:
-  mechanism: dp_sgd      # dp_sgd | none (pate is accepted but adds no noise)
+  mechanism: dp_sgd      # dp_sgd | none
   epsilon: 10.0          # DP epsilon budget
   delta: null            # null → auto = 1/n²
   max_grad_norm: 1.0     # gradient clipping norm
@@ -268,7 +269,7 @@ ruff check src tests evals
 
 174 tests · mypy strict · ruff. The fast suite (`-m "not llm and not benchmark"`) covers 87% of `src/synthforge`, measured locally in December 2026; CI does not enforce a minimum. Of the 174, the 11 in `tests/unit/test_pipeline.py` need the `synthforge.output` package, which is not in the repository yet.
 
-CTGAN and PII handling are not built: see [Not built yet](#not-built-yet).
+CTGAN and PATE are not built: see [Not built yet](#not-built-yet).
 
 ---
 

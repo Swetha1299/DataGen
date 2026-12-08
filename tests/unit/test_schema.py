@@ -200,3 +200,25 @@ def test_relationship_valid() -> None:
     )
     assert rel.constraint_type == "ordering"
     assert rel.formula is None
+
+
+# ---------------------------------------------------------------------------
+# Unbuilt options are rejected, not silently accepted (review item 17)
+# ---------------------------------------------------------------------------
+
+
+def test_pate_is_rejected() -> None:
+    with pytest.raises(ValidationError, match="pate' is not implemented"):
+        PrivacyConfig(mechanism="pate")  # type: ignore[arg-type]
+
+
+def test_ctgan_is_rejected() -> None:
+    with pytest.raises(ValidationError, match="ctgan' is not implemented"):
+        GenerationConfig(generator="ctgan", n_samples=10)  # type: ignore[arg-type]
+
+
+def test_pate_in_yaml_is_rejected(tmp_path: Path) -> None:
+    cfg = tmp_path / "c.yaml"
+    cfg.write_text("n_samples: 10\nprivacy:\n  mechanism: pate\n")
+    with pytest.raises(ValidationError, match="pate"):
+        GenerationConfig.from_yaml(cfg)

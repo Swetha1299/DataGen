@@ -1,9 +1,8 @@
-"""LLM-based schema analysis — Week 8.
+"""LLM-based schema analysis.
 
-Two separate API calls (per plan.md):
-  1. Schema analysis (claude-sonnet-4-6 or gpt-4o): semantic descriptions,
-     distribution hints, constraints, relationships, generation recommendations.
-  2. PII detection (claude-haiku or gpt-4o-mini): focused, cheap classification.
+One API call (claude-sonnet-4-6 or gpt-4o by default) returns, per column, a
+semantic description, distribution hint, constraints and PII classification,
+plus cross-column relationships and generation notes.
 
 Replies use each SDK's native structured output (Anthropic ``messages.parse``
 with ``output_format``, OpenAI ``chat.completions.parse`` with a JSON schema
@@ -74,9 +73,9 @@ class _SchemaAnalysisOutput(BaseModel):
 _Provider = Literal["anthropic", "openai"]
 
 _ANTHROPIC_SCHEMA_MODEL = "claude-sonnet-4-6"
-_ANTHROPIC_PII_MODEL = "claude-haiku-4-5"
+_ANTHROPIC_FAST_MODEL = "claude-haiku-4-5"  # semantic validation
 _OPENAI_SCHEMA_MODEL = "gpt-4o"
-_OPENAI_PII_MODEL = "gpt-4o-mini"
+_OPENAI_FAST_MODEL = "gpt-4o-mini"
 
 # List price per 1M tokens (USD), standard tier, no caching or batch discount.
 # Used for logging and the cache's cost column only; check the providers'
@@ -294,8 +293,6 @@ class LLMAnalyzer:
     ----------
     provider:      'anthropic', 'openai', or 'auto' (detects from env vars).
     schema_model:  Model for the main schema analysis call.
-    pii_model:     Cheaper model for PII detection (currently bundled into
-                   the schema analysis call to save API round trips).
     cache:         Optional SchemaCache to avoid re-calling the LLM for
                    datasets with identical fingerprints.
 
@@ -310,14 +307,12 @@ class LLMAnalyzer:
         self,
         provider: Literal["anthropic", "openai", "auto"] = "auto",
         schema_model: str | None = None,
-        pii_model: str | None = None,
         cache: SchemaCache | None = None,
     ) -> None:
         self._provider: _Provider | None = (
             _detect_provider() if provider == "auto" else provider
         )
         self._schema_model = schema_model or self._default_schema_model()
-        self._pii_model = pii_model or self._default_pii_model()
         self._cache = cache
         self._stat = StatisticalProfiler()
 
@@ -450,8 +445,3 @@ class LLMAnalyzer:
         if self._provider == "anthropic":
             return _ANTHROPIC_SCHEMA_MODEL
         return _OPENAI_SCHEMA_MODEL
-
-    def _default_pii_model(self) -> str:
-        if self._provider == "anthropic":
-            return _ANTHROPIC_PII_MODEL
-        return _OPENAI_PII_MODEL

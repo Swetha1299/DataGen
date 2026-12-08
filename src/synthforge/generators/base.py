@@ -13,7 +13,7 @@ from synthforge.core.schema import SchemaProfile
 class BaseGenerator(ABC):
     """Contract for all synthetic data generators.
 
-    Implementations: TVAEGenerator (Phase 1), CTGANGenerator (Phase 1).
+    Implementations: TVAEGenerator.
     New generators can be added by subclassing and registering in registry.py.
     """
 

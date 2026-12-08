@@ -29,6 +29,16 @@ class PrivacyConfig(BaseModel):
     # "keep" trains on them like any other column.
     pii_handling: Literal["surrogate", "keep"] = "surrogate"
 
+    @field_validator("mechanism", mode="before")
+    @classmethod
+    def reject_unbuilt_mechanisms(cls, v: Any) -> Any:
+        if v == "pate":
+            raise ValueError(
+                "mechanism 'pate' is not implemented (it never added noise); "
+                "use 'dp_sgd', or 'none' for no differential privacy"
+            )
+        return v
+
     @field_validator("preprocessing_epsilon_fraction")
     @classmethod
     def fraction_in_open_unit_interval(cls, v: float) -> float:
@@ -64,9 +74,16 @@ class GenerationConfig(BaseModel):
     seed: int = 42
     schema_profile: SchemaProfile | None = None  # None → run profiler before generation
     constraints: list[str] = Field(default_factory=list)
-    # Generator training hyperparameters (passed through to TVAEGenerator/CTGANGenerator)
+    # Generator training hyperparameters (passed through to the generator)
     epochs: int = 300
     batch_size: int = 500
+
+    @field_validator("generator", mode="before")
+    @classmethod
+    def reject_unbuilt_generators(cls, v: Any) -> Any:
+        if v == "ctgan":
+            raise ValueError("generator 'ctgan' is not implemented; use 'tvae' or 'auto'")
+        return v
 
     @field_validator("n_samples")
     @classmethod

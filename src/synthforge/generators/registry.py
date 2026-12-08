@@ -2,12 +2,10 @@
 
 from synthforge.core.exceptions import UnknownGeneratorError
 from synthforge.generators.base import BaseGenerator
-from synthforge.generators.ctgan import CTGANGenerator
 from synthforge.generators.tvae import TVAEGenerator
 
 _REGISTRY: dict[str, type[BaseGenerator]] = {
     "tvae": TVAEGenerator,
-    "ctgan": CTGANGenerator,
 }
 
 # v1 default when generator="auto"

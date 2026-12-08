@@ -7,7 +7,6 @@ import pytest
 from synthforge.core.config import PrivacyConfig
 from synthforge.core.exceptions import GeneratorNotFittedError, UnknownGeneratorError
 from synthforge.core.schema import ColumnProfile, SchemaProfile
-from synthforge.generators.ctgan import CTGANGenerator
 from synthforge.generators.registry import available, get_generator
 from synthforge.generators.tvae import TVAEGenerator
 
@@ -18,10 +17,6 @@ from synthforge.generators.tvae import TVAEGenerator
 
 def test_registry_returns_tvae() -> None:
     assert get_generator("tvae") is TVAEGenerator
-
-
-def test_registry_returns_ctgan() -> None:
-    assert get_generator("ctgan") is CTGANGenerator
 
 
 def test_registry_auto_resolves_to_tvae() -> None:
@@ -37,16 +32,11 @@ def test_registry_available_sorted() -> None:
     names = available()
     assert names == sorted(names)
     assert "tvae" in names
-    assert "ctgan" in names
+    assert "ctgan" not in names
 
 
 def test_tvae_not_fitted_on_init() -> None:
     gen = TVAEGenerator()
-    assert gen.is_fitted is False
-
-
-def test_ctgan_not_fitted_on_init() -> None:
-    gen = CTGANGenerator()
     assert gen.is_fitted is False
 
 
