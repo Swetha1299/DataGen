@@ -8,6 +8,7 @@ version = "0.1.0"
 description = "Production-quality synthetic tabular data generation with differential privacy"
 readme = "README.md"
 license = { text = "MIT" }
+license-files = ["LICENSE"]
 requires-python = ">=3.11"
 authors = [{ name = "Swetha", email = "swesub99@gmail.com" }]
 
@@ -32,8 +33,10 @@ ml = [
 ]
 # LLM schema analysis and semantic validation
 llm = [
-    "openai>=1.0.0",
-    "anthropic>=0.25.0",
+    # Lower bounds are the versions tested with structured-output parsing
+    # (messages.parse output_format, chat.completions.parse).
+    "openai>=3.66.0",
+    "anthropic>=2.18.0",
 ]
 # Quality scoring
 quality = [
@@ -45,9 +48,13 @@ quality = [
 tracking = [
     "mlflow>=2.10.0",
 ]
-# Everything at once (for CI and Docker)
+# Downloads UCI datasets for examples/demo_pipeline.py
+examples = [
+    "ucimlrepo>=0.0.7",
+]
+# Everything at once
 all = [
-    "synthforge[ml,llm,quality,tracking]",
+    "synthforge[ml,llm,quality,tracking,examples]",
 ]
 dev = [
     "pytest>=8.0.0",

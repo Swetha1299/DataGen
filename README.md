@@ -66,7 +66,9 @@ pip install -e ".[ml,llm]"
 pip install -e ".[all]"
 ```
 
-Requires Python ≥ 3.12.
+Requires Python 3.11 or later. CI, the Docker image and the pinned requirements files use 3.11.
+
+`examples/demo_pipeline.py` downloads its dataset with `ucimlrepo`: `pip install -e ".[examples]"` (included in `all`).
 
 ---
 

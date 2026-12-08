@@ -1,20 +1,22 @@
-# Runtime dependencies — pinned to versions resolved on 2026-05-29 (Python 3.14)
+# Runtime dependencies, pinned to the versions resolved on 2026-12-08 for Python 3.11
+# (pyproject.toml extras: all = ml, llm, quality, tracking, examples).
 # Install: pip install -r requirements.txt
-# To install the full editable package instead: pip install -e .
+# To install the full editable package instead: pip install -e ".[all]"
 
-anthropic==0.105.2
-evidently==0.7.21
-lightgbm==4.6.0
-mlflow==3.12.0
+anthropic==2.18.0
+evidently==0.7.23
+lightgbm==4.7.0
+mlflow==3.18.0
 numpy==2.4.6
 opacus==1.6.0
-openai==2.38.0
+openai==3.66.0
 pandas==2.3.3
-pyarrow==23.0.1
-pydantic==2.13.4
-PyYAML==6.0.3
-scikit-learn==1.8.0
+pyarrow==26.0.1
+pydantic==2.14.4
+pyyaml==6.0.4
+scikit-learn==1.9.1
 scipy==1.17.1
-sdv==1.37.0
-torch==2.12.0
-typer==0.26.3
+sdv==2.2.0
+torch==2.15.0
+typer==0.29.3
+ucimlrepo==0.0.7
