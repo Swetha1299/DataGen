@@ -144,6 +144,8 @@ class QualityScorer:
     privacy_scorer:   Optional pre-configured PrivacyRiskScorer.
     utility_scorer:   Optional pre-configured UtilityScorer.
     log_to_mlflow:    Whether to log metrics to the active MLflow run.
+    run_semantic:     Whether to run the LLM semantic validator. Set False to
+                      guarantee no LLM call is made during scoring.
     """
 
     def __init__(
@@ -153,6 +155,7 @@ class QualityScorer:
         privacy_scorer: "PrivacyRiskScorer | None" = None,
         utility_scorer: "UtilityScorer | None" = None,
         log_to_mlflow: bool = False,
+        run_semantic: bool = True,
     ) -> None:
         from synthforge.quality.fidelity import FidelityScorer
         from synthforge.quality.privacy_risk import PrivacyRiskScorer
@@ -163,6 +166,7 @@ class QualityScorer:
         self._privacy = privacy_scorer or PrivacyRiskScorer()
         self._utility = utility_scorer or UtilityScorer()
         self._log_mlflow = log_to_mlflow
+        self._run_semantic = run_semantic
 
     def score(
         self,
@@ -200,9 +204,8 @@ class QualityScorer:
                 target_column=target_column,
             )
 
-        # --- Semantic (skip if no schema; LLM unavailable degrades gracefully) ---
-        from synthforge.quality.report import SemanticMetrics
-        if schema is not None:
+        # --- Semantic (skip if disabled or no schema; LLM unavailable degrades gracefully) ---
+        if self._run_semantic and schema is not None:
             from synthforge.quality.semantic import SemanticValidator
             semantic = SemanticValidator().validate(synthetic, schema)
         else:

@@ -59,7 +59,9 @@ def generate(
     real_test: Path | None = typer.Option(None, "--test", help="Held-out real test parquet"),
     target_column: str | None = typer.Option(None, "--target", help="Target column for TSTR"),
     log_mlflow: bool = typer.Option(False, "--mlflow", help="Log to MLflow"),
-    no_llm: bool = typer.Option(False, "--no-llm", help="Skip LLM schema enrichment"),
+    no_llm: bool = typer.Option(
+        False, "--no-llm", help="Make no LLM calls (no schema enrichment, no semantic check)"
+    ),
     llm_provider: str = typer.Option("auto", "--provider", help="anthropic|openai|auto"),
 ) -> None:
     """Run the full pipeline: profile → generate → quality score → package."""
@@ -80,12 +82,9 @@ def generate(
         test_df = pd.read_parquet(real_test)
         typer.echo(f"  Test set: {len(test_df):,} rows")
 
-    if no_llm:
-        from synthforge.profiler.statistical import StatisticalProfiler
-        schema = StatisticalProfiler().profile(df)
-        cfg = cfg.model_copy(update={"schema_profile": schema})
-
-    runner = PipelineRunner(log_to_mlflow=log_mlflow, llm_provider=llm_provider)
+    runner = PipelineRunner(
+        log_to_mlflow=log_mlflow, llm_provider=llm_provider, use_llm=not no_llm
+    )
 
     typer.echo("Running pipeline...")
     package = runner.run(

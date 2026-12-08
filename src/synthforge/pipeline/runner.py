@@ -34,6 +34,9 @@ class PipelineRunner:
     schema_cache_path:  Path for the SQLite LLM-result cache (default: .synthforge_cache.db).
     log_to_mlflow:      Whether to log metrics to MLflow.
     llm_provider:       'anthropic', 'openai', or 'auto'.
+    use_llm:            If False, make no LLM calls at all: skip LLM schema
+                        enrichment and the semantic validator, and do not
+                        create the schema cache.
     """
 
     def __init__(
@@ -41,10 +44,14 @@ class PipelineRunner:
         schema_cache_path: Path | None = None,
         log_to_mlflow: bool = False,
         llm_provider: str = "auto",
+        use_llm: bool = True,
     ) -> None:
-        self._cache = SchemaCache(schema_cache_path)
         self._profiler = StatisticalProfiler()
-        self._analyzer = LLMAnalyzer(provider=llm_provider, cache=self._cache)  # type: ignore[arg-type]
+        self._use_llm = use_llm
+        self._analyzer: LLMAnalyzer | None = None
+        if use_llm:
+            cache = SchemaCache(schema_cache_path)
+            self._analyzer = LLMAnalyzer(provider=llm_provider, cache=cache)  # type: ignore[arg-type]
         self._log_mlflow = log_to_mlflow
 
     def run(
@@ -68,7 +75,7 @@ class PipelineRunner:
 
             if config.schema_profile is not None:
                 schema = config.schema_profile
-            else:
+            elif self._analyzer is not None:
                 schema = self._analyzer.analyze(schema, data=data, fingerprint=fingerprint)
 
             # --- Fit + sample ---
@@ -83,7 +90,9 @@ class PipelineRunner:
             synthetic = generator.sample(config.n_samples, seed=config.seed)
 
             # --- Quality scoring ---
-            scorer = QualityScorer(log_to_mlflow=self._log_mlflow)
+            scorer = QualityScorer(
+                log_to_mlflow=self._log_mlflow, run_semantic=self._use_llm
+            )
             quality_report = scorer.score(
                 real_train=data,
                 synthetic=synthetic,
