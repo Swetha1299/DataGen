@@ -239,9 +239,10 @@ def test_llm_schema_prompt_contains_no_data_values(
 
     sent: list[str] = []
 
-    def fake_call(prompt: str, system: str, model: str, provider: str) -> tuple[str, float]:
+    def fake_call(prompt: str, system: str, model: str, provider: str,
+                  output_type: type) -> llm_analyzer.LLMResult:  # type: ignore[type-arg]
         sent.append(prompt)
-        return '{"columns": [], "relationships": []}', 0.0
+        return llm_analyzer.LLMResult(output_type(), model, 0, 0, 0.0)
 
     monkeypatch.setattr(llm_analyzer, "_call_llm", fake_call)
     LLMAnalyzer().analyze(profile, data=df)

@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import json
 import warnings
 from typing import Any
 
@@ -48,22 +47,34 @@ def test_llm_failure_is_error_not_passed(monkeypatch: pytest.MonkeyPatch) -> Non
     assert "timed out" in m.reason
 
 
-def test_unparseable_reply_is_error(monkeypatch: pytest.MonkeyPatch) -> None:
-    m = _validate_with(monkeypatch, lambda *a, **k: ("not json at all", 0.0))
+def _reply(payload: dict[str, Any]) -> Any:
+    def fake(prompt: str, system: str, model: str, provider: str, output_type: Any) -> Any:
+        from synthforge.profiler.llm_analyzer import LLMResult
+        return LLMResult(output_type.model_validate(payload), model, 0, 0, 0.0)
+    return fake
+
+
+def test_unusable_reply_is_error(monkeypatch: pytest.MonkeyPatch) -> None:
+    from synthforge.profiler.llm_analyzer import LLMResponseError
+
+    def refused(*a: Any, **k: Any) -> Any:
+        raise LLMResponseError("model declined the request")
+
+    m = _validate_with(monkeypatch, refused)
     assert m.status == "error" and m.passed is False
 
 
 def test_clean_reply_passes(monkeypatch: pytest.MonkeyPatch) -> None:
-    m = _validate_with(monkeypatch, lambda *a, **k: ('{"violations": []}', 0.0))
+    m = _validate_with(monkeypatch, _reply({"violations": []}))
     assert m.status == "passed" and m.passed is True and m.sample_size == 4
 
 
 def test_many_violations_fail(monkeypatch: pytest.MonkeyPatch) -> None:
-    reply = json.dumps({"violations": [
+    reply = {"violations": [
         {"row_index": i, "affected_columns": ["age"], "description": "x", "severity": "high"}
         for i in range(2)
-    ]})
-    m = _validate_with(monkeypatch, lambda *a, **k: (reply, 0.0))
+    ]}
+    m = _validate_with(monkeypatch, _reply(reply))
     assert m.status == "failed" and m.passed is False
     assert m.violation_rate == pytest.approx(0.5)
 

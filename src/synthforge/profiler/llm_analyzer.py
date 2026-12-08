@@ -5,8 +5,11 @@ Two separate API calls (per plan.md):
      distribution hints, constraints, relationships, generation recommendations.
   2. PII detection (claude-haiku or gpt-4o-mini): focused, cheap classification.
 
-Structured output is extracted from JSON code blocks in the response and
-validated with internal Pydantic models before updating the SchemaProfile.
+Replies use each SDK's native structured output (Anthropic ``messages.parse``
+with ``output_format``, OpenAI ``chat.completions.parse`` with a JSON schema
+``response_format``), so the API returns JSON that matches the internal
+Pydantic models; nothing is scraped from free text. Every call has an explicit
+timeout and retry count.
 
 Graceful degradation: any exception during the API call emits
 LLMUnavailableWarning and returns the input profile unchanged.
@@ -15,11 +18,10 @@ LLMUnavailableWarning and returns the input profile unchanged.
 from __future__ import annotations
 
 import contextlib
-import json
 import os
-import re
 import warnings
-from typing import Any, Literal
+from dataclasses import dataclass
+from typing import Generic, Literal, TypeVar
 
 import pandas as pd
 from pydantic import BaseModel, Field
@@ -46,7 +48,9 @@ class _ColumnAnalysis(BaseModel):
 
 class _RelationshipItem(BaseModel):
     columns: list[str]
-    constraint_type: str = "other"
+    constraint_type: Literal[
+        "ordering", "arithmetic", "categorical_consistency", "range", "other"
+    ] = "other"
     description: str = ""
     formula: str | None = None
 
@@ -54,7 +58,9 @@ class _RelationshipItem(BaseModel):
 class _SchemaAnalysisOutput(BaseModel):
     columns: list[_ColumnAnalysis] = Field(default_factory=list)
     relationships: list[_RelationshipItem] = Field(default_factory=list)
-    generation_recommendations: dict[str, Any] = Field(default_factory=dict)
+    # A list of short notes: structured-output JSON schemas cannot hold a
+    # free-form object, so the notes are stored as {"notes": [...]}.
+    generation_recommendations: list[str] = Field(default_factory=list)
 
 
 # ---------------------------------------------------------------------------
@@ -85,59 +91,88 @@ def _detect_provider() -> _Provider | None:
     return None
 
 
-def _extract_json(text: str) -> str:
-    """Extract JSON content from a response that may contain markdown code fences."""
-    m = re.search(r"```(?:json)?\s*(.*?)\s*```", text, re.DOTALL)
-    if m:
-        return m.group(1)
-    # Fallback: strip surrounding whitespace and hope it's raw JSON
-    return text.strip()
-
-
 def _estimate_cost(model: str, input_tokens: int, output_tokens: int) -> float:
     rates = _COST_PER_1M.get(model, {"input": 5.0, "output": 15.0})
     return (input_tokens * rates["input"] + output_tokens * rates["output"]) / 1_000_000
 
 
-def _call_anthropic(prompt: str, system: str, model: str) -> tuple[str, float]:
-    """Return (response_text, cost_usd). Raises on any error."""
+# Seconds per HTTP attempt, and SDK-level retries (connection errors, 408,
+# 409, 429 and 5xx are retried with backoff). Worst case wall clock is about
+# LLM_TIMEOUT_S * (LLM_MAX_RETRIES + 1).
+LLM_TIMEOUT_S = 60.0
+LLM_MAX_RETRIES = 3
+_MAX_OUTPUT_TOKENS = 8192
+
+_T = TypeVar("_T", bound=BaseModel)
+
+
+class LLMResponseError(RuntimeError):
+    """The API answered, but not with a usable structured reply."""
+
+
+@dataclass(frozen=True)
+class LLMResult(Generic[_T]):
+    """A validated structured reply plus what the call used."""
+
+    parsed: _T
+    model: str
+    input_tokens: int
+    output_tokens: int
+    cost_usd: float
+
+
+def _call_anthropic(
+    prompt: str, system: str, model: str, output_type: type[_T]
+) -> LLMResult[_T]:
+    """Call Claude with a JSON-schema output format. Raises on any error."""
     import anthropic
 
-    client = anthropic.Anthropic()
-    msg = client.messages.create(
+    client = anthropic.Anthropic(timeout=LLM_TIMEOUT_S, max_retries=LLM_MAX_RETRIES)
+    msg = client.messages.parse(
         model=model,
-        max_tokens=4096,
+        max_tokens=_MAX_OUTPUT_TOKENS,
         system=system,
         messages=[{"role": "user", "content": prompt}],
+        output_format=output_type,
     )
-    # Find the first TextBlock in the content list
-    text = next(
-        (block.text for block in msg.content if hasattr(block, "text")),
-        "{}",
-    )
-    cost = _estimate_cost(model, msg.usage.input_tokens, msg.usage.output_tokens)
-    return text, cost
+    if msg.stop_reason == "refusal":
+        raise LLMResponseError(f"{model} declined the request")
+    if msg.stop_reason == "max_tokens":
+        raise LLMResponseError(f"{model} reply was cut off at {_MAX_OUTPUT_TOKENS} tokens")
+    parsed = msg.parsed_output
+    if parsed is None:
+        raise LLMResponseError(f"{model} returned no structured output")
+    in_t, out_t = msg.usage.input_tokens, msg.usage.output_tokens
+    return LLMResult(parsed, model, in_t, out_t, _estimate_cost(model, in_t, out_t))
 
 
-def _call_openai(prompt: str, system: str, model: str) -> tuple[str, float]:
-    """Return (response_text, cost_usd). Raises on any error."""
+def _call_openai(
+    prompt: str, system: str, model: str, output_type: type[_T]
+) -> LLMResult[_T]:
+    """Call OpenAI with a strict JSON-schema response format. Raises on any error."""
     import openai
 
-    client = openai.OpenAI()
-    resp = client.chat.completions.create(
+    client = openai.OpenAI(timeout=LLM_TIMEOUT_S, max_retries=LLM_MAX_RETRIES)
+    resp = client.chat.completions.parse(
         model=model,
-        response_format={"type": "json_object"},
+        max_completion_tokens=_MAX_OUTPUT_TOKENS,
         messages=[
             {"role": "system", "content": system},
             {"role": "user", "content": prompt},
         ],
+        response_format=output_type,
     )
-    text = resp.choices[0].message.content or "{}"
-    usage = resp.usage
-    input_t = usage.prompt_tokens if usage else 0
-    output_t = usage.completion_tokens if usage else 0
-    cost = _estimate_cost(model, input_t, output_t)
-    return text, cost
+    choice = resp.choices[0]
+    if choice.message.refusal:
+        raise LLMResponseError(f"{model} declined the request: {choice.message.refusal}")
+    if choice.finish_reason == "length":
+        raise LLMResponseError(f"{model} reply was cut off at {_MAX_OUTPUT_TOKENS} tokens")
+    parsed = choice.message.parsed
+    if parsed is None:
+        raise LLMResponseError(f"{model} returned no structured output")
+    in_t = resp.usage.prompt_tokens if resp.usage else 0
+    out_t = resp.usage.completion_tokens if resp.usage else 0
+    return LLMResult(parsed, model, in_t, out_t, _estimate_cost(model, in_t, out_t))
 
 
 def _call_llm(
@@ -145,35 +180,19 @@ def _call_llm(
     system: str,
     model: str,
     provider: _Provider,
-) -> tuple[str, float]:
+    output_type: type[_T],
+) -> LLMResult[_T]:
+    """Return the reply parsed as *output_type*. Raises on any failure."""
     if provider == "anthropic":
-        return _call_anthropic(prompt, system, model)
-    return _call_openai(prompt, system, model)
+        return _call_anthropic(prompt, system, model, output_type)
+    return _call_openai(prompt, system, model, output_type)
 
 
 # ---------------------------------------------------------------------------
 # Prompt builders
 # ---------------------------------------------------------------------------
 
-_SCHEMA_SYSTEM = (
-    "You are a data analyst specialising in synthetic data generation. "
-    "Respond ONLY with a valid JSON object — no markdown, no extra text."
-)
-
-_SCHEMA_RESPONSE_TEMPLATE = """{
-  "columns": [
-    {
-      "name": "column_name",
-      "semantic_description": "what this column represents",
-      "distribution_hint": null,
-      "constraints": [],
-      "is_pii": false,
-      "pii_type": null
-    }
-  ],
-  "relationships": [],
-  "generation_recommendations": {}
-}"""
+_SCHEMA_SYSTEM = "You are a data analyst specialising in synthetic data generation."
 
 
 def _build_schema_prompt(profile: SchemaProfile, summaries: dict[str, str]) -> str:
@@ -192,8 +211,7 @@ def _build_schema_prompt(profile: SchemaProfile, summaries: dict[str, str]) -> s
         "  pii_type: 'direct_identifier' | 'quasi_identifier' | 'sensitive_attribute' | null\n\n"
         "Also identify:\n"
         "  relationships: cross-column dependencies (ordering, arithmetic, etc.)\n"
-        "  generation_recommendations: any special handling notes\n\n"
-        f"Return a JSON object matching this structure:\n{_SCHEMA_RESPONSE_TEMPLATE}"
+        "  generation_recommendations: short notes on any special handling\n"
     )
 
 
@@ -301,13 +319,12 @@ class LLMAnalyzer:
     ) -> tuple[SchemaProfile, float]:
         prompt = _build_schema_prompt(profile, summaries)
         assert self._provider is not None  # checked before calling this method
-        raw, cost = _call_llm(prompt, _SCHEMA_SYSTEM, self._schema_model, self._provider)
-
-        json_str = _extract_json(raw)
-        output = _SchemaAnalysisOutput.model_validate(json.loads(json_str))
-
-        enriched = self._merge(profile, output)
-        return enriched, cost
+        result = _call_llm(
+            prompt, _SCHEMA_SYSTEM, self._schema_model, self._provider,
+            _SchemaAnalysisOutput,
+        )
+        enriched = self._merge(profile, result.parsed)
+        return enriched, result.cost_usd
 
     def _merge(
         self, base: SchemaProfile, output: _SchemaAnalysisOutput
@@ -339,7 +356,7 @@ class LLMAnalyzer:
                 relationships.append(
                     Relationship(
                         columns=r.columns,
-                        constraint_type=r.constraint_type,  # type: ignore[arg-type]
+                        constraint_type=r.constraint_type,
                         description=r.description,
                         formula=r.formula,
                     )
@@ -352,7 +369,10 @@ class LLMAnalyzer:
                 "columns": new_columns,
                 "relationships": relationships,
                 "sensitive_fields": sensitive,
-                "generation_recommendations": output.generation_recommendations,
+                "generation_recommendations": (
+                    {"notes": output.generation_recommendations}
+                    if output.generation_recommendations else {}
+                ),
             }
         )
 

@@ -11,7 +11,6 @@ in the quality report for human review.
 
 from __future__ import annotations
 
-import json
 import warnings
 
 import pandas as pd
@@ -42,10 +41,7 @@ class _ValidationOutput(BaseModel):
 # Prompt builder
 # ---------------------------------------------------------------------------
 
-_SYSTEM = (
-    "You are a data quality analyst. "
-    "Respond ONLY with a valid JSON object — no markdown, no extra text."
-)
+_SYSTEM = "You are a data quality analyst."
 
 
 def _build_validation_prompt(
@@ -67,11 +63,9 @@ def _build_validation_prompt(
         "Identify rows with implausible or impossible combinations of values.\n"
         "Examples: negative ages, impossible amounts, dates out of range, "
         "logically inconsistent combinations.\n\n"
-        'Return a JSON object: {"violations": ['
-        '{"row_index": <int>, "affected_columns": [...], '
-        '"description": "<why implausible>", "severity": "low"|"medium"|"high"}'
-        ']}\n'
-        'If no violations found, return {"violations": []}.'
+        "For each, give row_index, affected_columns, a description of why it is "
+        "implausible, and severity (low, medium or high). "
+        "If there are none, return an empty violations list."
     )
 
 
@@ -97,13 +91,9 @@ class SemanticValidator:
         from synthforge.profiler.llm_analyzer import (
             _ANTHROPIC_PII_MODEL,
             _OPENAI_PII_MODEL,
-            _call_llm,
             _detect_provider,
-            _extract_json,
         )
 
-        self._call_llm = _call_llm
-        self._extract_json = _extract_json
         self._provider = _detect_provider() if provider == "auto" else provider
         self._model = model or (
             _ANTHROPIC_PII_MODEL if self._provider == "anthropic" else _OPENAI_PII_MODEL
@@ -133,9 +123,13 @@ class SemanticValidator:
 
         try:
             prompt = _build_validation_prompt(sample, schema)
-            raw, _ = self._call_llm(prompt, _SYSTEM, self._model, self._provider)  # type: ignore[arg-type]
-            json_str = self._extract_json(raw)
-            output = _ValidationOutput.model_validate(json.loads(json_str))
+            # Looked up at call time so tests can replace llm_analyzer._call_llm.
+            from synthforge.profiler import llm_analyzer
+
+            output = llm_analyzer._call_llm(
+                prompt, _SYSTEM, self._model, self._provider,  # type: ignore[arg-type]
+                _ValidationOutput,
+            ).parsed
 
             violations = [
                 SemanticViolation(
