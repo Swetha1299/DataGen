@@ -2,7 +2,6 @@
 
 Runs the real `profile`, `generate` and `evaluate` commands in a subprocess,
 with DP-SGD on, no LLM and nothing faked, and checks what lands on disk.
-Needs the synthforge.output package; skipped until it is in the repository.
 """
 
 from __future__ import annotations
@@ -17,12 +16,8 @@ import numpy as np
 import pandas as pd
 import pytest
 
-pytest.importorskip(
-    "synthforge.output.package", reason="synthforge.output is not in the repository yet"
-)
-
-from synthforge.core.schema import SchemaProfile  # noqa: E402
-from synthforge.quality.report import QualityReport  # noqa: E402
+from synthforge.core.schema import SchemaProfile
+from synthforge.quality.report import QualityReport
 
 EPSILON = 5.0
 

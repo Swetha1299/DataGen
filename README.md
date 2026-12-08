@@ -265,10 +265,10 @@ ruff check src tests evals
 | TVAE generator, DP-SGD accountant, DP preprocessing, PII surrogates | Built |
 | Statistical profiler, LLM analyzer, schema cache | Built |
 | Fidelity, privacy risk, utility and semantic quality scorers | Built |
-| Pipeline runner and CLI | Built; the output package is not in the repository yet |
+| Pipeline runner, output package and CLI | Built |
 | CTGAN, PATE | Not built |
 
-229 tests · mypy strict · ruff. The fast suite (`-m "not llm and not benchmark"`) covers 92% of `src/synthforge`, measured locally on 2026-12-08; CI does not enforce a minimum. Of the 229, the 11 in `tests/unit/test_pipeline.py` and the end-to-end CLI test need the `synthforge.output` package, which is not in the repository yet.
+230 tests · mypy strict · ruff. The fast suite (`-m "not llm and not benchmark"`) covers 94% of `src/synthforge`, measured locally on 2026-12-08; CI does not enforce a minimum.
 
 CTGAN and PATE are not built: see [Not built yet](#not-built-yet).
 

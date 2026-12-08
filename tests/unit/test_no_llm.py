@@ -6,8 +6,6 @@ replace every LLM entry point with a function that fails the test if called.
 
 from __future__ import annotations
 
-import sys
-import types
 from pathlib import Path
 from typing import Any
 
@@ -36,31 +34,6 @@ def no_llm_allowed(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> Path:
     return tmp_path
 
 
-@pytest.fixture
-def fake_output_package(monkeypatch: pytest.MonkeyPatch) -> None:
-    """Stand-in for synthforge.output.package so the runner can be imported.
-
-    Only the runner's use of the LLM is under test here, not packaging.
-    """
-
-    class _FakePackage:
-        @classmethod
-        def build(cls, **kw: Any) -> types.SimpleNamespace:
-            return types.SimpleNamespace(
-                run_id=kw["run_id"],
-                synthetic_data=kw["synthetic_data"],
-                quality_report=kw["quality_report"],
-                metadata={"epsilon_spent": kw["epsilon_spent"]},
-            )
-
-    pkg = types.ModuleType("synthforge.output")
-    mod = types.ModuleType("synthforge.output.package")
-    mod.SyntheticDataPackage = _FakePackage  # type: ignore[attr-defined]
-    monkeypatch.setitem(sys.modules, "synthforge.output", pkg)
-    monkeypatch.setitem(sys.modules, "synthforge.output.package", mod)
-    monkeypatch.delitem(sys.modules, "synthforge.pipeline.runner", raising=False)
-
-
 def _tiny_df(n: int = 120) -> pd.DataFrame:
     rng = np.random.default_rng(0)
     return pd.DataFrame({
@@ -84,7 +57,7 @@ def test_quality_scorer_skips_semantic_when_disabled(no_llm_allowed: Path) -> No
 
 
 def test_pipeline_runner_use_llm_false_makes_no_llm_calls(
-    no_llm_allowed: Path, fake_output_package: None
+    no_llm_allowed: Path,
 ) -> None:
     from synthforge.core.config import GenerationConfig, PrivacyConfig
     from synthforge.pipeline.runner import PipelineRunner
@@ -106,7 +79,7 @@ def test_pipeline_runner_use_llm_false_makes_no_llm_calls(
 
 
 def test_pipeline_runner_passes_config_seed_to_generator(
-    no_llm_allowed: Path, fake_output_package: None, monkeypatch: pytest.MonkeyPatch
+    no_llm_allowed: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     from synthforge.core.config import GenerationConfig, PrivacyConfig
     from synthforge.generators.tvae import TVAEGenerator
@@ -129,7 +102,7 @@ def test_pipeline_runner_passes_config_seed_to_generator(
 
 
 def test_cli_generate_no_llm_makes_no_llm_calls(
-    no_llm_allowed: Path, fake_output_package: None
+    no_llm_allowed: Path,
 ) -> None:
     from typer.testing import CliRunner
 
