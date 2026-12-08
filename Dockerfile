@@ -1,29 +1,30 @@
-# Stage 1: dependency layer (changes rarely → layer cached between rebuilds)
+# Stage 1: dependencies (changes rarely, so this layer is cached between rebuilds)
 FROM python:3.11-slim AS deps
 
 WORKDIR /app
 
-# Install system deps needed by torch/scipy/lightgbm
-RUN apt-get update && apt-get install -y --no-install-recommends \
-    gcc \
-    g++ \
-    libgomp1 \
+# libgomp1: OpenMP runtime needed by LightGBM and PyTorch wheels
+RUN apt-get update && apt-get install -y --no-install-recommends libgomp1 \
     && rm -rf /var/lib/apt/lists/*
 
-COPY pyproject.toml .
-# Install only runtime deps (no dev extras) into the layer
-RUN pip install --no-cache-dir -e "." --no-build-isolation || \
-    pip install --no-cache-dir hatchling && pip install --no-cache-dir -e "."
+# Install the generation, quality and LLM extras without the source tree: a
+# placeholder package lets pip resolve pyproject.toml, then it is removed.
+# CPU-only PyTorch wheels keep the image several GB smaller than CUDA ones.
+COPY pyproject.toml README.md ./
+RUN mkdir -p src/synthforge && touch src/synthforge/__init__.py \
+    && pip install --no-cache-dir \
+        --extra-index-url https://download.pytorch.org/whl/cpu \
+        ".[ml,quality,llm]" \
+    && pip uninstall -y synthforge \
+    && rm -rf src
 
 
-# Stage 2: application layer
+# Stage 2: application
 FROM deps AS app
 
 COPY src/ src/
 COPY configs/ configs/
-
-# Re-install in editable mode so the source copy is picked up
-RUN pip install --no-cache-dir -e "." --no-deps
+RUN pip install --no-cache-dir --no-deps .
 
 # Unprivileged user for runtime
 RUN useradd -m synthforge
