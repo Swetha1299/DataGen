@@ -126,6 +126,20 @@ def test_tvae_deterministic_with_same_seed() -> None:
     pd.testing.assert_frame_equal(s1, s2)
 
 
+def _fit_sample(seed: int) -> pd.DataFrame:
+    df, schema = _small_schema()
+    gen = TVAEGenerator(latent_dim=8, hidden_dims=(16,), batch_size=25, epochs=3, seed=seed)
+    gen.fit(df, schema, PrivacyConfig(mechanism="none"))
+    return gen.sample(10, seed=0)
+
+
+@pytest.mark.slow
+def test_tvae_fit_seed_controls_training() -> None:
+    """The training seed is the configured one, not a hardcoded 42 (review item 19)."""
+    pd.testing.assert_frame_equal(_fit_sample(7), _fit_sample(7))
+    assert not _fit_sample(7).equals(_fit_sample(8))
+
+
 @pytest.mark.slow
 def test_tvae_fit_with_dp_sgd() -> None:
     """TVAE trains with Opacus DP-SGD and tracks epsilon."""

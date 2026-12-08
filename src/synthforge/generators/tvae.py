@@ -152,6 +152,9 @@ class TVAEGenerator(BaseGenerator):
     batch_size:   Training batch size (larger → less relative noise for same DP budget).
     epochs:       Training epochs.
     lr:           Adam learning rate.
+    seed:         Seed for weight initialisation, batch order and DP-SGD noise
+                  during fit(). The pipeline passes GenerationConfig.seed.
+                  Sampling uses the seed given to sample().
     """
 
     def __init__(
@@ -161,8 +164,10 @@ class TVAEGenerator(BaseGenerator):
         batch_size: int = _DEFAULT_BATCH_SIZE,
         epochs: int = _DEFAULT_EPOCHS,
         lr: float = _DEFAULT_LR,
+        seed: int = 42,
     ) -> None:
         super().__init__()
+        self._seed = seed
         self._latent_dim = latent_dim
         self._hidden_dims = hidden_dims
         self._batch_size = batch_size
@@ -193,7 +198,7 @@ class TVAEGenerator(BaseGenerator):
         privacy: PrivacyConfig,
     ) -> None:
         """Fit the TVAE on *data* under the given *privacy* config."""
-        _set_seed(42)
+        _set_seed(self._seed)
 
         # 1. Split the privacy budget and validate it before reading any values.
         #    DP-SGD gets (1 - f)·ε and δ/2; preprocessing statistics get f·ε and δ/2.

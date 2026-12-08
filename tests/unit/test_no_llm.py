@@ -105,6 +105,29 @@ def test_pipeline_runner_use_llm_false_makes_no_llm_calls(
     assert not (no_llm_allowed / ".synthforge_cache.db").exists()
 
 
+def test_pipeline_runner_passes_config_seed_to_generator(
+    no_llm_allowed: Path, fake_output_package: None, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from synthforge.core.config import GenerationConfig, PrivacyConfig
+    from synthforge.generators.tvae import TVAEGenerator
+    from synthforge.pipeline import runner as runner_mod
+
+    seen: dict[str, Any] = {}
+
+    class Recording(TVAEGenerator):
+        def __init__(self, **kw: Any) -> None:
+            seen.update(kw)
+            super().__init__(**kw)
+
+    monkeypatch.setattr(runner_mod, "get_generator", lambda name: Recording)
+    cfg = GenerationConfig(n_samples=20, epochs=1, batch_size=40, seed=1234,
+                           privacy=PrivacyConfig(mechanism="none"))
+    runner_mod.PipelineRunner(use_llm=False).run(
+        data=_tiny_df(), config=cfg, output_dir=no_llm_allowed / "out"
+    )
+    assert seen["seed"] == 1234
+
+
 def test_cli_generate_no_llm_makes_no_llm_calls(
     no_llm_allowed: Path, fake_output_package: None
 ) -> None:

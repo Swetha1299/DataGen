@@ -83,6 +83,7 @@ class PipelineRunner:
             generator = generator_cls(  # type: ignore[call-arg]
                 epochs=config.epochs,
                 batch_size=config.batch_size,
+                seed=config.seed,
             )
             generator.fit(data, schema, config.privacy)
 
