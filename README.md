@@ -9,7 +9,7 @@ SynthForge trains a Tabular VAE (TVAE) on your real data and generates statistic
 ## Features
 
 - **Differentially private generation** — DP preprocessing statistics plus DP-SGD training (Opacus, Rényi DP accounting); configurable ε / δ budget, checked before training starts. The synthetic rows are (ε, δ)-DP; reports and metadata are not: see [Privacy scope](#privacy-scope)
-- **LLM-assisted schema analysis** — Anthropic or OpenAI auto-detected from env; the prompt carries only column names, types and counts (no data values); SQLite cache avoids repeat calls
+- **LLM-assisted schema analysis** — Anthropic or OpenAI auto-detected from env; the prompt carries only column names, types and counts (no data values); SQLite cache, keyed on the data fingerprint, model and prompt version, avoids repeat calls
 - **Multi-dimensional quality scoring** — Jensen-Shannon fidelity, DCR and a real-vs-synthetic detection AUC for privacy risk, TSTR/TRTR utility, optional LLM semantic validator
 - **Hard output guarantees** — row count, column schema, DP budget, and memorisation guard enforced before any bytes are written
 - **Single CLI** — `synthforge profile / generate / evaluate`; `--no-llm` makes no LLM calls

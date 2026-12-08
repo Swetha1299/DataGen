@@ -9,6 +9,7 @@ import pytest
 
 from synthforge.core.schema import ColumnProfile, SchemaProfile
 from synthforge.profiler.cache import SchemaCache
+from synthforge.profiler.llm_analyzer import schema_prompt_version
 from synthforge.profiler.statistical import (
     StatisticalProfiler,
     column_summary,
@@ -378,10 +379,73 @@ def test_llm_analyzer_cache_hit_skips_api_call(
     cached_profile = SchemaProfile(columns=[cached_col], row_count=3)
     cache = SchemaCache(db_path=tmp_path / "cache.db")
     fp = StatisticalProfiler().fingerprint(df)
-    cache.set(fp, cached_profile)
-
     analyzer = LLMAnalyzer(cache=cache)
+    cache.set(fp, cached_profile, model=analyzer._schema_model,
+              prompt_version=schema_prompt_version())
+
+    from synthforge.profiler import llm_analyzer
+    monkeypatch.setattr(llm_analyzer, "_call_llm", _no_call)
     result = analyzer.analyze(profile, df, fingerprint=fp)
 
     # Should return the cached version without making any API call
     assert result.columns[0].semantic_description == "A cached description"
+
+
+def _no_call(*a: object, **k: object) -> object:
+    raise AssertionError("LLM called despite a cache hit")
+
+
+@pytest.mark.parametrize("stale", ["other_model", "other_prompt"])
+def test_llm_analyzer_cache_misses_on_model_or_prompt_change(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, stale: str
+) -> None:
+    """An entry from another model or prompt version is not served."""
+    monkeypatch.setenv("ANTHROPIC_API_KEY", "fake_key_for_test")
+    from synthforge.profiler import llm_analyzer
+    from synthforge.profiler.llm_analyzer import LLMAnalyzer, LLMResult
+
+    df = pd.DataFrame({"val": [1.0, 2.0, 3.0]})
+    profile = StatisticalProfiler().profile(df)
+    fp = StatisticalProfiler().fingerprint(df)
+    cache = SchemaCache(db_path=tmp_path / "cache.db")
+    analyzer = LLMAnalyzer(cache=cache)
+    old = profile.model_copy(update={"columns": [
+        profile.columns[0].model_copy(update={"semantic_description": "stale"})
+    ]})
+    model = "claude-old-model" if stale == "other_model" else analyzer._schema_model
+    version = "1-old" if stale == "other_prompt" else schema_prompt_version()
+    cache.set(fp, old, model=model, prompt_version=version)
+
+    calls: list[str] = []
+
+    def fake(prompt: str, system: str, model: str, provider: str, output_type: type) -> object:
+        calls.append(model)
+        return LLMResult(output_type(), model, 0, 0, 0.0)
+
+    monkeypatch.setattr(llm_analyzer, "_call_llm", fake)
+    result = analyzer.analyze(profile, df, fingerprint=fp)
+
+    assert calls == [analyzer._schema_model]
+    assert result.columns[0].semantic_description != "stale"
+    assert cache.contains(fp, analyzer._schema_model, schema_prompt_version())
+
+
+def test_schema_prompt_version_tracks_system_prompt(monkeypatch: pytest.MonkeyPatch) -> None:
+    from synthforge.profiler import llm_analyzer
+
+    before = schema_prompt_version()
+    monkeypatch.setattr(llm_analyzer, "_SCHEMA_SYSTEM", "a different system prompt")
+    assert schema_prompt_version() != before
+
+
+def test_cache_opens_a_database_from_the_old_layout(tmp_path: Path) -> None:
+    """A cache file written before the key change opens; its old rows are unused."""
+    import sqlite3
+
+    db = tmp_path / "old.db"
+    with sqlite3.connect(db) as conn:
+        conn.execute("CREATE TABLE schema_cache (fingerprint TEXT PRIMARY KEY, "
+                     "profile_json TEXT NOT NULL)")
+        conn.execute("INSERT INTO schema_cache VALUES ('fp', '{}')")
+    cache = SchemaCache(db_path=db)
+    assert cache.get("fp") is None and cache.size() == 0

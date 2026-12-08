@@ -18,6 +18,8 @@ LLMUnavailableWarning and returns the input profile unchanged.
 from __future__ import annotations
 
 import contextlib
+import hashlib
+import json
 import os
 import warnings
 from dataclasses import dataclass
@@ -195,6 +197,20 @@ def _call_llm(
 _SCHEMA_SYSTEM = "You are a data analyst specialising in synthetic data generation."
 
 
+# Bump when _build_schema_prompt changes its wording. Changes to the system
+# prompt or to the output schema are picked up by the hash automatically.
+SCHEMA_PROMPT_VERSION = "2"
+
+
+def schema_prompt_version() -> str:
+    """Identifier of the schema-analysis prompt, used in the cache key."""
+    digest = hashlib.sha256(
+        (_SCHEMA_SYSTEM + json.dumps(_SchemaAnalysisOutput.model_json_schema(),
+                                     sort_keys=True)).encode()
+    ).hexdigest()[:12]
+    return f"{SCHEMA_PROMPT_VERSION}-{digest}"
+
+
 def _build_schema_prompt(profile: SchemaProfile, summaries: dict[str, str]) -> str:
     col_lines = "\n".join(
         f"- {c.name} ({c.dtype}): {summaries.get(c.name, '')}"
@@ -269,9 +285,9 @@ class LLMAnalyzer:
 
         In all fallback cases a ``LLMUnavailableWarning`` is emitted.
         """
-        # --- Cache check ---
+        # --- Cache check (keyed on data, model and prompt version) ---
         if self._cache is not None and fingerprint is not None:
-            cached = self._cache.get(fingerprint)
+            cached = self._cache.get(fingerprint, self._schema_model, schema_prompt_version())
             if cached is not None:
                 return cached
 
@@ -297,7 +313,10 @@ class LLMAnalyzer:
 
             # Store in cache
             if self._cache is not None and fingerprint is not None:
-                self._cache.set(fingerprint, enriched, self._schema_model, cost)
+                self._cache.set(
+                    fingerprint, enriched, model=self._schema_model, cost_usd=cost,
+                    prompt_version=schema_prompt_version(),
+                )
 
             return enriched
 
