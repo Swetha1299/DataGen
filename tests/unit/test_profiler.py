@@ -9,7 +9,12 @@ import pytest
 
 from synthforge.core.schema import ColumnProfile, SchemaProfile
 from synthforge.profiler.cache import SchemaCache
-from synthforge.profiler.statistical import StatisticalProfiler, distribution_hint, infer_dtype
+from synthforge.profiler.statistical import (
+    StatisticalProfiler,
+    column_summary,
+    distribution_hint,
+    infer_dtype,
+)
 
 # ---------------------------------------------------------------------------
 # Helpers
@@ -196,6 +201,55 @@ def test_fingerprint_ignores_row_order(mixed_type_df: pd.DataFrame) -> None:
     fp1 = prof.fingerprint(mixed_type_df)
     fp2 = prof.fingerprint(mixed_type_df.sample(frac=1, random_state=99))
     assert fp1 == fp2
+
+
+# ---------------------------------------------------------------------------
+# column_summary — must never contain data values (it is sent to an LLM)
+# ---------------------------------------------------------------------------
+
+
+def test_column_summary_numeric_has_only_type_and_counts() -> None:
+    s = pd.Series([31_337.5, 42_424.25, None, 98_765.125])
+    summary = column_summary("salary", s)
+    assert summary == "type=continuous; n=4; null=1; unique=3"
+
+
+def test_column_summary_categorical_has_no_values() -> None:
+    s = pd.Series(["Zanzibar", "Oslo", "Oslo", "Lima"])
+    summary = column_summary("city", s)
+    assert summary == "type=categorical; n=4; null=0; unique=3"
+    for value in ("Zanzibar", "Oslo", "Lima"):
+        assert value not in summary
+
+
+def test_llm_schema_prompt_contains_no_data_values(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The prompt actually sent to the LLM holds no cell values or min/max/mean."""
+    monkeypatch.setenv("ANTHROPIC_API_KEY", "fake_key_for_test")
+
+    from synthforge.profiler import llm_analyzer
+    from synthforge.profiler.llm_analyzer import LLMAnalyzer
+
+    df = pd.DataFrame({
+        "salary": [31_337.5, 42_424.25, 98_765.125],
+        "city": ["Zanzibar", "Oslo", "Lima"],
+    })
+    profile = StatisticalProfiler().profile(df)
+
+    sent: list[str] = []
+
+    def fake_call(prompt: str, system: str, model: str, provider: str) -> tuple[str, float]:
+        sent.append(prompt)
+        return '{"columns": [], "relationships": []}', 0.0
+
+    monkeypatch.setattr(llm_analyzer, "_call_llm", fake_call)
+    LLMAnalyzer().analyze(profile, data=df)
+
+    assert len(sent) == 1
+    for leaked in ("31337", "31,337", "3.134e+04", "98765", "9.877e+04",
+                   "57508", "Zanzibar", "Oslo", "Lima"):
+        assert leaked not in sent[0], f"{leaked!r} leaked into the LLM prompt"
 
 
 # ---------------------------------------------------------------------------

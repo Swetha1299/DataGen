@@ -70,31 +70,18 @@ def distribution_hint(series: pd.Series, dtype: ColumnDtype) -> str | None:
 
 
 def column_summary(col: str, series: pd.Series) -> str:
-    """Human-readable stats string for LLM prompt construction.
+    """Stats string for LLM prompt construction.
 
-    Includes: row count, null rate, and either numeric stats (range, mean, std,
-    skew) or top categorical values.  No raw data values are included —
-    only aggregates — so this is safe to send to an external API.
+    Contains only the inferred type and counts (rows, nulls, distinct values).
+    No data values or value-derived statistics (min, max, mean, top
+    categories) are included, because a single row can determine those and
+    this string is sent to an external API.
     """
     n = len(series)
     n_null = int(series.isna().sum())
-    non_null = series.dropna()
-
-    parts: list[str] = [f"n={n}, null={n_null}({n_null/n:.1%})"]
-
-    if pd.api.types.is_numeric_dtype(non_null) and len(non_null) > 0:
-        arr = np.asarray(non_null.to_numpy(), dtype=float)
-        parts.append(
-            f"range=[{arr.min():.4g}, {arr.max():.4g}], "
-            f"mean={arr.mean():.4g}, std={arr.std():.4g}, "
-            f"skew={float(non_null.skew()):.2f}"  # type: ignore[arg-type]
-        )
-    elif len(non_null) > 0:
-        vc = non_null.value_counts().head(5)
-        top = ", ".join(f"'{str(k)}'({v})" for k, v in vc.items())
-        parts.append(f"unique={non_null.nunique()}, top: {top}")
-
-    return "; ".join(parts)
+    n_unique = int(series.nunique())
+    dtype = infer_dtype(series)
+    return f"type={dtype}; n={n}; null={n_null}; unique={n_unique}"
 
 
 # ---------------------------------------------------------------------------
