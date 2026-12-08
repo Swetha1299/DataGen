@@ -3,8 +3,12 @@
 from __future__ import annotations
 
 from pathlib import Path
+from typing import TYPE_CHECKING
 
 import typer
+
+if TYPE_CHECKING:
+    from synthforge.quality.report import SemanticMetrics
 
 app = typer.Typer(
     name="synthforge",
@@ -108,6 +112,7 @@ def generate(
     )
     if qr.utility:
         typer.echo(f"  Utility ratio:     {qr.utility.ratio:.3f}")
+    typer.echo(f"  Semantic check:    {_semantic_line(qr.semantic)}")
     meta = package.metadata
     typer.echo(f"  Epsilon spent:     {meta.get('epsilon_spent', 'N/A')}")
 
@@ -156,6 +161,13 @@ def evaluate(
     typer.echo(f"  Privacy:   {report.privacy_risk.overall_score:.3f}")
     if report.utility:
         typer.echo(f"  Utility:   {report.utility.ratio:.3f}")
+    typer.echo(f"  Semantic:  {_semantic_line(report.semantic)}")
+
+
+def _semantic_line(sem: SemanticMetrics) -> str:
+    if sem.status in ("passed", "failed"):
+        return f"{sem.status} ({sem.violation_rate:.1%} of {sem.sample_size} rows flagged)"
+    return f"{sem.status} ({sem.reason})" if sem.reason else sem.status
 
 
 if __name__ == "__main__":

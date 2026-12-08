@@ -3,8 +3,9 @@
 Samples synthetic rows and asks the LLM to flag implausible combinations
 (e.g., negative ages, impossible amounts for a given merchant category).
 
-Graceful degradation: returns a passed SemanticMetrics with zero violations
-if the LLM is unavailable.  Does NOT auto-fix violations — they are logged
+If the LLM is unavailable the result has status "skipped"; if the call or
+its parsing fails, status "error". Neither counts as passing. Does NOT
+auto-fix violations — they are logged
 in the quality report for human review.
 """
 
@@ -116,8 +117,8 @@ class SemanticValidator:
     ) -> SemanticMetrics:
         """Return semantic validation results for *synthetic* data.
 
-        Falls back to an empty (passed=True) SemanticMetrics if the LLM is
-        unavailable, emitting LLMUnavailableWarning.
+        Returns status "skipped" if no LLM is available and "error" if the
+        call fails, emitting LLMUnavailableWarning in both cases.
         """
         if self._provider is None:
             warnings.warn(
@@ -125,7 +126,7 @@ class SemanticValidator:
                 LLMUnavailableWarning,
                 stacklevel=2,
             )
-            return SemanticMetrics(passed=True, sample_size=0)
+            return SemanticMetrics(status="skipped", reason="no LLM API key found")
 
         n = min(sample_size, len(synthetic))
         sample = synthetic.sample(n, random_state=42).reset_index(drop=True)
@@ -147,13 +148,12 @@ class SemanticValidator:
             ]
 
             rate = len(violations) / n if n > 0 else 0.0
-            passed = rate < 0.05  # < 5% violation rate → passes
 
             return SemanticMetrics(
+                status="passed" if rate < 0.05 else "failed",  # < 5% violations passes
                 violations=violations,
                 violation_rate=rate,
                 sample_size=n,
-                passed=passed,
             )
 
         except Exception as exc:
@@ -162,4 +162,4 @@ class SemanticValidator:
                 LLMUnavailableWarning,
                 stacklevel=2,
             )
-            return SemanticMetrics(passed=True, sample_size=n)
+            return SemanticMetrics(status="error", reason=repr(exc), sample_size=n)

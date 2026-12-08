@@ -80,6 +80,7 @@ def test_quality_scorer_skips_semantic_when_disabled(no_llm_allowed: Path) -> No
     report = QualityScorer(run_semantic=False).score(real, synth, schema=schema)
 
     assert report.semantic.sample_size == 0
+    assert report.semantic.status == "skipped"
 
 
 def test_pipeline_runner_use_llm_false_makes_no_llm_calls(

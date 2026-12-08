@@ -3,7 +3,7 @@
 import uuid
 from datetime import UTC, datetime
 from pathlib import Path
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, Any, Literal
 
 from pydantic import BaseModel, Field, model_validator
 
@@ -114,13 +114,40 @@ class SemanticViolation(BaseModel):
     severity: SeverityLevel
 
 
-class SemanticMetrics(BaseModel):
-    """LLM-based plausibility check results."""
+SemanticStatus = Literal["passed", "failed", "skipped", "error"]
 
+
+class SemanticMetrics(BaseModel):
+    """LLM-based plausibility check results.
+
+    status:
+      passed   the check ran and the violation rate is under the threshold
+      failed   the check ran and found too many violations
+      skipped  the check was not run (LLM disabled, no API key, no schema)
+      error    the check was attempted but the call or its parsing failed
+    ``passed`` is True only for status "passed": a check that did not run
+    never counts as passing.
+    """
+
+    status: SemanticStatus = "skipped"
+    reason: str = ""                   # why it was skipped or errored
     violations: list[SemanticViolation] = Field(default_factory=list)
     violation_rate: float = 0.0        # violations / rows_sampled
     sample_size: int = 0
-    passed: bool = True                # True if violation_rate < threshold
+    passed: bool = False
+
+    @model_validator(mode="before")
+    @classmethod
+    def _status_from_legacy_passed(cls, data: Any) -> Any:
+        # Older callers set only passed=...; map it to a status.
+        if isinstance(data, dict) and "status" not in data and "passed" in data:
+            data = {**data, "status": "passed" if data["passed"] else "failed"}
+        return data
+
+    @model_validator(mode="after")
+    def _passed_matches_status(self) -> "SemanticMetrics":
+        self.passed = self.status == "passed"
+        return self
 
 
 # ---------------------------------------------------------------------------
@@ -232,8 +259,10 @@ class QualityScorer:
         if self._run_semantic and schema is not None:
             from synthforge.quality.semantic import SemanticValidator
             semantic = SemanticValidator().validate(synthetic, schema)
+        elif not self._run_semantic:
+            semantic = SemanticMetrics(status="skipped", reason="LLM use disabled")
         else:
-            semantic = SemanticMetrics(passed=True, sample_size=0)
+            semantic = SemanticMetrics(status="skipped", reason="no schema profile given")
 
         # --- Composite score ---
         w = self._weights
