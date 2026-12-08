@@ -29,6 +29,7 @@ from synthforge.core.schema import SchemaProfile
 from synthforge.generators.base import BaseGenerator
 from synthforge.generators.preprocessing import DPPreprocessing, Preprocessor
 from synthforge.privacy.accountant import DPAccountant, compute_delta, compute_noise_multiplier
+from synthforge.privacy.pii import SurrogateColumn, direct_identifier_columns, surrogate_values
 
 # ---------------------------------------------------------------------------
 # Architecture constants
@@ -177,6 +178,8 @@ class TVAEGenerator(BaseGenerator):
         self._pre_epsilon: float = 0.0
         self._privacy_engine: PrivacyEngine | None = None
         self._noise_multiplier: float | None = None
+        self._surrogates: list[SurrogateColumn] = []
+        self._output_columns: list[str] = []
         self._device = torch.device("cpu")
 
     # ------------------------------------------------------------------
@@ -218,17 +221,27 @@ class TVAEGenerator(BaseGenerator):
                 train_privacy, dataset_size=n, batch_size=self._batch_size, epochs=self._epochs
             )
 
-        # 2. Preprocess (differentially private when DP-SGD is on)
+        # 2. Leave direct identifiers out of training (output gets placeholders)
+        surrogates = (
+            direct_identifier_columns(data, schema)
+            if privacy.pii_handling == "surrogate"
+            else []
+        )
+        output_columns = list(data.columns)
+        if surrogates:
+            data = data.drop(columns=[c.name for c in surrogates])
+
+        # 3. Preprocess (differentially private when DP-SGD is on)
         preprocessor = Preprocessor()
         encoded = preprocessor.fit_transform(data, schema, dp=dp_pre)
         input_dim = encoded.shape[1]
 
-        # 3. Build model — keep raw_model reference for sampling after Opacus wrapping
+        # 4. Build model — keep raw_model reference for sampling after Opacus wrapping
         raw_model = _TVAE(input_dim, self._latent_dim, self._hidden_dims).to(self._device)
         optimizer = torch.optim.Adam(raw_model.parameters(), lr=self._lr)
         model: nn.Module = raw_model
 
-        # 4. DataLoader
+        # 5. DataLoader
         tensor = torch.tensor(encoded.values.astype("float32"), dtype=torch.float32)
         loader = DataLoader(
             TensorDataset(tensor),
@@ -237,7 +250,7 @@ class TVAEGenerator(BaseGenerator):
             drop_last=True,
         )
 
-        # 5. Opacus DP-SGD wrapping (only when DP is enabled)
+        # 6. Opacus DP-SGD wrapping (only when DP is enabled)
         privacy_engine: PrivacyEngine | None = None
         nm: float | None = None
         if use_dp:
@@ -259,7 +272,7 @@ class TVAEGenerator(BaseGenerator):
                 max_grad_norm=privacy.max_grad_norm,
             )
 
-        # 6. Training loop
+        # 7. Training loop
         model.train()
 
         for _epoch in range(self._epochs):
@@ -273,7 +286,7 @@ class TVAEGenerator(BaseGenerator):
                 optimizer.step()
                 epoch_loss += loss.item()
 
-        # 7. Persist state — always store the raw _TVAE (weights are shared with GradSampleModule)
+        # 8. Persist state — always store the raw _TVAE (weights are shared with GradSampleModule)
         self._model = raw_model
         self._preprocessor = preprocessor
         self._accountant = accountant
@@ -283,6 +296,8 @@ class TVAEGenerator(BaseGenerator):
         self._pre_epsilon = preprocessor.dp_epsilon_spent
         self._privacy_engine = privacy_engine
         self._noise_multiplier = nm
+        self._surrogates = surrogates
+        self._output_columns = output_columns
         self._mark_fitted()
 
     def sample(self, n: int, seed: int) -> pd.DataFrame:
@@ -297,7 +312,10 @@ class TVAEGenerator(BaseGenerator):
         raw_np = raw.detach().cpu().numpy()
         cols = self._preprocessor.encoded_columns
         encoded_df = pd.DataFrame(raw_np, columns=cols)
-        return self._preprocessor.inverse_transform(encoded_df)
+        out = self._preprocessor.inverse_transform(encoded_df)
+        for col in self._surrogates:
+            out[col.name] = surrogate_values(col, n)
+        return out[self._output_columns] if self._output_columns else out
 
     def save(self, path: Path) -> None:
         """Serialise the fitted generator to *path*."""
@@ -314,6 +332,8 @@ class TVAEGenerator(BaseGenerator):
             "hidden_dims": list(self._hidden_dims),
             "input_dim": self._preprocessor.encoded_dim,  # type: ignore[union-attr]
             "delta": self._delta,
+            "surrogates": [[c.name, c.pd_dtype] for c in self._surrogates],
+            "output_columns": self._output_columns,
         }
         (path / "meta.json").write_text(json.dumps(meta))
 
@@ -335,6 +355,8 @@ class TVAEGenerator(BaseGenerator):
         model.load_state_dict(torch.load(path / "model.pt", map_location="cpu"))
         gen._model = model
         gen._delta = float(meta["delta"]) if meta["delta"] is not None else None
+        gen._surrogates = [SurrogateColumn(n, d) for n, d in meta.get("surrogates", [])]
+        gen._output_columns = list(meta.get("output_columns", []))
         gen._mark_fitted()
         return gen
 

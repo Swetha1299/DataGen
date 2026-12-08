@@ -35,10 +35,14 @@ With `mechanism: dp_sgd`, everything the generator learns from the data is diffe
 - **Only `mechanism: dp_sgd` adds noise.** `pate` is accepted by the config but not implemented: training runs without DP. With `mechanism: none`, `epsilon_spent` is reported as 0.0, which means "no DP", not "no privacy loss".
 - **`detection_auc` (formerly `mia_auc`) is not a membership inference attack.** It measures how well a classifier tells real rows from synthetic rows (a detection test). It does not test whether specific training records can be identified.
 
+### PII handling
+
+Columns flagged as **direct identifiers** (`pii_type: direct_identifier`, such as names, emails and account numbers) are left out of training. The output keeps the column, filled with placeholders: `1, 2, 3, …` for integer columns, `"<email>_000001"`-style strings otherwise. Quasi-identifiers and sensitive attributes are trained on and protected by DP. Set `privacy.pii_handling: keep` to train on direct identifiers too.
+
 ### Not built yet
 
 - **CTGAN** — `generator: ctgan` is accepted but raises `NotImplementedError`.
-- **PII detection** — the LLM schema analysis flags columns as PII, but nothing acts on the flags: flagged columns are generated like any other. The standalone `PIIDetector` is a stub.
+- **Standalone PII detection** — PII flags come only from the LLM schema analysis (or a `schema_profile` you supply). With `--no-llm` or no API key, nothing is flagged. The standalone `PIIDetector` is a stub.
 
 ---
 
@@ -218,6 +222,7 @@ privacy:
   preprocessing_epsilon_fraction: 0.1  # share of ε for DP preprocessing statistics
   public_bounds: {}      # {column: [low, high]} known numeric ranges (no budget)
   public_categories: {}  # {column: [values]} known categories (no budget)
+  pii_handling: surrogate # surrogate | keep — what to do with direct identifiers
 ```
 
 ---

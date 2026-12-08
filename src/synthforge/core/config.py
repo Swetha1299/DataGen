@@ -1,7 +1,7 @@
 """Pydantic models for generation and privacy configuration."""
 
 from pathlib import Path
-from typing import Any, cast
+from typing import Any, Literal, cast
 
 import yaml
 from pydantic import BaseModel, Field, field_validator
@@ -24,6 +24,10 @@ class PrivacyConfig(BaseModel):
     # Public metadata: columns listed here cost no budget and get exact settings.
     public_bounds: dict[str, tuple[float, float]] = Field(default_factory=dict)
     public_categories: dict[str, list[str]] = Field(default_factory=dict)
+    # Columns the schema flags as direct identifiers (pii_type="direct_identifier"):
+    # "surrogate" leaves them out of training and fills the output with placeholders;
+    # "keep" trains on them like any other column.
+    pii_handling: Literal["surrogate", "keep"] = "surrogate"
 
     @field_validator("preprocessing_epsilon_fraction")
     @classmethod
