@@ -93,7 +93,7 @@ def _train_eval(
     clf.fit(x_train, y_train)
     if len(np.unique(y_test)) < 2:
         return 0.5  # degenerate: single class in test set
-    proba = clf.predict_proba(x_test)
+    proba = np.asarray(clf.predict_proba(x_test))
     if proba.shape[1] == 2:
         return float(roc_auc_score(y_test, proba[:, 1]))
     # Multi-class: macro OvR

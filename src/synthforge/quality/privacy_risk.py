@@ -125,7 +125,7 @@ def compute_mia_auc(real: np.ndarray, synthetic: np.ndarray) -> float:
     aucs: list[float] = []
     for train_idx, val_idx in cv.split(features, labels):
         clf.fit(features[train_idx], labels[train_idx])
-        proba = clf.predict_proba(features[val_idx])[:, 1]
+        proba = np.asarray(clf.predict_proba(features[val_idx]))[:, 1]
         aucs.append(float(roc_auc_score(labels[val_idx], proba)))
 
     return float(np.mean(aucs))
