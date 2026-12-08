@@ -201,6 +201,7 @@ One measured run: 30 epochs, a pipeline smoke test (May 2026, CPU). No full 300-
 | Privacy | Detection AUC | ≤ 0.55 | Target |
 | Privacy | DCR p5 | > 0.05 | Target |
 | Utility | TSTR/TRTR ratio | ≥ 0.85 | Goal G1 |
+| Semantic | LLM violation rate | < 5% | `failed` or `error` fails the report; `skipped` does not |
 
 ---
 

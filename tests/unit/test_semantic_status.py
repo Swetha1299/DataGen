@@ -72,3 +72,41 @@ def test_legacy_passed_argument_maps_to_status() -> None:
     assert SemanticMetrics(passed=True, sample_size=0).status == "passed"
     assert SemanticMetrics(passed=False).status == "failed"
     assert SemanticMetrics().status == "skipped" and SemanticMetrics().passed is False
+
+
+# ---------------------------------------------------------------------------
+# pass_fail includes the semantic result (review item 12)
+# ---------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize(
+    ("status", "expected"),
+    [("passed", True), ("skipped", True), ("failed", False), ("error", False)],
+)
+def test_pass_fail_includes_semantic(
+    monkeypatch: pytest.MonkeyPatch, status: str, expected: bool
+) -> None:
+    from types import SimpleNamespace
+
+    from synthforge.quality import semantic
+    from synthforge.quality.report import (
+        FidelityMetrics,
+        PrivacyMetrics,
+        QualityScorer,
+    )
+
+    fid = FidelityMetrics(per_column=[], correlation_delta_mean=0.0, overall_score=0.9,
+                          passed=True)
+    priv = PrivacyMetrics(dcr_p5=0.2, dcr_mean=0.5, dcr_passed=True, detection_auc=0.5,
+                          detection_passed=True, sample_size_used=4, overall_score=0.9,
+                          passed=True)
+    monkeypatch.setattr(semantic.SemanticValidator, "__init__", lambda self: None)
+    monkeypatch.setattr(semantic.SemanticValidator, "validate",
+                        lambda self, synth, schema: SemanticMetrics(status=status))
+    scorer = QualityScorer(
+        fidelity_scorer=SimpleNamespace(score=lambda *a, **k: fid),  # type: ignore[arg-type]
+        privacy_scorer=SimpleNamespace(score=lambda *a, **k: priv),  # type: ignore[arg-type]
+    )
+    report = scorer.score(_DF, _DF, schema=_SCHEMA)
+    assert report.semantic.status == status
+    assert report.pass_fail is expected

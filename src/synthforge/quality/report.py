@@ -278,7 +278,16 @@ class QualityScorer:
             components = [c * scale for c in components]
 
         overall = float(min(sum(components), 1.0))
-        pass_fail = fidelity.passed and privacy.passed and (utility is None or utility.passed)
+        # A semantic check that ran and failed, or errored, fails the report.
+        # "skipped" does not (it was not requested or no LLM is available);
+        # the status in the report shows it did not run.
+        semantic_ok = semantic.status in ("passed", "skipped")
+        pass_fail = (
+            fidelity.passed
+            and privacy.passed
+            and (utility is None or utility.passed)
+            and semantic_ok
+        )
 
         report = QualityReport(
             run_id=str(uuid.uuid4()),
