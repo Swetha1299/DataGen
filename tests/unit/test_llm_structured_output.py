@@ -142,3 +142,65 @@ def test_analyzer_merges_structured_reply(monkeypatch: pytest.MonkeyPatch) -> No
     assert out.sensitive_fields == ["email"]
     assert out.relationships[0].constraint_type == "range"
     assert out.generation_recommendations == {"notes": ["keep ages integer"]}
+
+
+# ---------------------------------------------------------------------------
+# Per-call logging and cost (review item 15)
+# ---------------------------------------------------------------------------
+
+
+def test_successful_call_is_logged(
+    monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    _install_fake_anthropic(monkeypatch)
+    with caplog.at_level("INFO", logger="synthforge.llm"):
+        _call_llm("secret prompt", "s", "claude-sonnet-4-6", "anthropic",
+                  _SchemaAnalysisOutput, purpose="schema_analysis")
+
+    (rec,) = caplog.records
+    fields = rec.llm_call  # type: ignore[attr-defined]
+    assert fields["status"] == "ok" and fields["purpose"] == "schema_analysis"
+    assert fields["model"] == "claude-sonnet-4-6"
+    assert (fields["input_tokens"], fields["output_tokens"]) == (1000, 200)
+    assert fields["cost_usd"] == pytest.approx(1000 * 3e-6 + 200 * 15e-6)
+    assert isinstance(fields["latency_ms"], int)
+    assert "secret prompt" not in rec.getMessage()
+
+
+def test_failed_call_is_logged_and_reraised(
+    monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    _install_fake_anthropic(monkeypatch, stop_reason="refusal")
+    with caplog.at_level("INFO", logger="synthforge.llm"), \
+            pytest.raises(LLMResponseError):
+        _call_llm("p", "s", "claude-sonnet-4-6", "anthropic", _SchemaAnalysisOutput)
+
+    (rec,) = caplog.records
+    assert rec.levelname == "WARNING"
+    assert rec.llm_call["status"] == "error"  # type: ignore[attr-defined]
+    assert "declined" in rec.llm_call["error"]  # type: ignore[attr-defined]
+
+
+@pytest.mark.parametrize(
+    ("model", "per_mtok_in", "per_mtok_out"),
+    [
+        ("claude-sonnet-4-6", 3.0, 15.0),
+        ("claude-haiku-4-5", 1.0, 5.0),
+        ("claude-haiku-4-5-20251001", 1.0, 5.0),
+        ("gpt-4o", 2.5, 10.0),
+        ("gpt-4o-2024-08-06", 2.5, 10.0),
+        ("gpt-4o-mini", 0.15, 0.60),
+        ("gpt-4o-mini-2024-07-18", 0.15, 0.60),
+    ],
+)
+def test_prices(model: str, per_mtok_in: float, per_mtok_out: float) -> None:
+    from synthforge.profiler.llm_analyzer import _estimate_cost
+
+    assert _estimate_cost(model, 1_000_000, 0) == pytest.approx(per_mtok_in)
+    assert _estimate_cost(model, 0, 1_000_000) == pytest.approx(per_mtok_out)
+
+
+def test_unknown_model_has_no_cost_rather_than_a_guess() -> None:
+    from synthforge.profiler.llm_analyzer import _estimate_cost
+
+    assert _estimate_cost("some-new-model", 1000, 1000) is None

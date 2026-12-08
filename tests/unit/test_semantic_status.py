@@ -48,7 +48,8 @@ def test_llm_failure_is_error_not_passed(monkeypatch: pytest.MonkeyPatch) -> Non
 
 
 def _reply(payload: dict[str, Any]) -> Any:
-    def fake(prompt: str, system: str, model: str, provider: str, output_type: Any) -> Any:
+    def fake(prompt: str, system: str, model: str, provider: str, output_type: Any,
+             **kw: object) -> Any:
         from synthforge.profiler.llm_analyzer import LLMResult
         return LLMResult(output_type.model_validate(payload), model, 0, 0, 0.0)
     return fake

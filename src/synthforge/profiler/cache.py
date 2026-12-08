@@ -69,7 +69,7 @@ class SchemaCache:
         fingerprint: str,
         profile: SchemaProfile,
         model: str = "",
-        cost_usd: float = 0.0,
+        cost_usd: float | None = None,
         prompt_version: str = "",
     ) -> None:
         """Store *profile* under this key, overwriting any existing entry."""

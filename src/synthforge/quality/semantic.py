@@ -128,7 +128,7 @@ class SemanticValidator:
 
             output = llm_analyzer._call_llm(
                 prompt, _SYSTEM, self._model, self._provider,  # type: ignore[arg-type]
-                _ValidationOutput,
+                _ValidationOutput, purpose="semantic_validation",
             ).parsed
 
             violations = [

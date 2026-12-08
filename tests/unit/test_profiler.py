@@ -241,7 +241,7 @@ def test_llm_schema_prompt_contains_no_data_values(
     sent: list[str] = []
 
     def fake_call(prompt: str, system: str, model: str, provider: str,
-                  output_type: type) -> llm_analyzer.LLMResult:  # type: ignore[type-arg]
+                  output_type: type, **kw: object) -> llm_analyzer.LLMResult:  # type: ignore[type-arg]
         sent.append(prompt)
         return llm_analyzer.LLMResult(output_type(), model, 0, 0, 0.0)
 
@@ -418,7 +418,8 @@ def test_llm_analyzer_cache_misses_on_model_or_prompt_change(
 
     calls: list[str] = []
 
-    def fake(prompt: str, system: str, model: str, provider: str, output_type: type) -> object:
+    def fake(prompt: str, system: str, model: str, provider: str, output_type: type,
+             **kw: object) -> object:
         calls.append(model)
         return LLMResult(output_type(), model, 0, 0, 0.0)
 

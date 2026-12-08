@@ -20,7 +20,9 @@ from __future__ import annotations
 import contextlib
 import hashlib
 import json
+import logging
 import os
+import time
 import warnings
 from dataclasses import dataclass
 from typing import Generic, Literal, TypeVar
@@ -72,17 +74,22 @@ class _SchemaAnalysisOutput(BaseModel):
 _Provider = Literal["anthropic", "openai"]
 
 _ANTHROPIC_SCHEMA_MODEL = "claude-sonnet-4-6"
-_ANTHROPIC_PII_MODEL = "claude-haiku-4-5-20251001"
+_ANTHROPIC_PII_MODEL = "claude-haiku-4-5"
 _OPENAI_SCHEMA_MODEL = "gpt-4o"
 _OPENAI_PII_MODEL = "gpt-4o-mini"
 
-# Approximate cost per 1M tokens (USD) — used for cache logging only
+# List price per 1M tokens (USD), standard tier, no caching or batch discount.
+# Used for logging and the cache's cost column only; check the providers'
+# pricing pages before relying on it. Dated model IDs (e.g.
+# "claude-haiku-4-5-20251001", "gpt-4o-2024-08-06") match their base entry.
 _COST_PER_1M: dict[str, dict[str, float]] = {
     "claude-sonnet-4-6": {"input": 3.0, "output": 15.0},
-    "claude-haiku-4-5-20251001": {"input": 0.25, "output": 1.25},
-    "gpt-4o": {"input": 5.0, "output": 15.0},
+    "claude-haiku-4-5": {"input": 1.0, "output": 5.0},
+    "gpt-4o": {"input": 2.5, "output": 10.0},
     "gpt-4o-mini": {"input": 0.15, "output": 0.60},
 }
+
+logger = logging.getLogger("synthforge.llm")
 
 
 def _detect_provider() -> _Provider | None:
@@ -93,8 +100,19 @@ def _detect_provider() -> _Provider | None:
     return None
 
 
-def _estimate_cost(model: str, input_tokens: int, output_tokens: int) -> float:
-    rates = _COST_PER_1M.get(model, {"input": 5.0, "output": 15.0})
+def _rates(model: str) -> dict[str, float] | None:
+    if model in _COST_PER_1M:
+        return _COST_PER_1M[model]
+    # Longest base ID the model starts with, so gpt-4o-mini-* is not priced as gpt-4o.
+    bases = [k for k in _COST_PER_1M if model.startswith(k + "-")]
+    return _COST_PER_1M[max(bases, key=len)] if bases else None
+
+
+def _estimate_cost(model: str, input_tokens: int, output_tokens: int) -> float | None:
+    """Cost in USD, or None for a model with no known price (never a guess)."""
+    rates = _rates(model)
+    if rates is None:
+        return None
     return (input_tokens * rates["input"] + output_tokens * rates["output"]) / 1_000_000
 
 
@@ -120,7 +138,7 @@ class LLMResult(Generic[_T]):
     model: str
     input_tokens: int
     output_tokens: int
-    cost_usd: float
+    cost_usd: float | None  # None when the model's price is unknown
 
 
 def _call_anthropic(
@@ -183,11 +201,44 @@ def _call_llm(
     model: str,
     provider: _Provider,
     output_type: type[_T],
+    purpose: str = "",
 ) -> LLMResult[_T]:
-    """Return the reply parsed as *output_type*. Raises on any failure."""
-    if provider == "anthropic":
-        return _call_anthropic(prompt, system, model, output_type)
-    return _call_openai(prompt, system, model, output_type)
+    """Return the reply parsed as *output_type*. Raises on any failure.
+
+    Every call, successful or not, is logged on the ``synthforge.llm`` logger
+    with provider, model, purpose, tokens, latency, cost and any error. The
+    same fields are attached to the record as ``record.llm_call`` for
+    structured handlers. Prompts and replies are never logged.
+    """
+    start = time.perf_counter()
+    fields: dict[str, object] = {"provider": provider, "model": model, "purpose": purpose}
+    try:
+        if provider == "anthropic":
+            result = _call_anthropic(prompt, system, model, output_type)
+        else:
+            result = _call_openai(prompt, system, model, output_type)
+    except Exception as exc:
+        fields.update(status="error", latency_ms=round((time.perf_counter() - start) * 1000),
+                      error=repr(exc))
+        logger.warning(
+            "llm_call status=error provider=%s model=%s purpose=%s latency_ms=%s error=%s",
+            provider, model, purpose, fields["latency_ms"], fields["error"],
+            extra={"llm_call": fields},
+        )
+        raise
+    fields.update(
+        status="ok", latency_ms=round((time.perf_counter() - start) * 1000),
+        input_tokens=result.input_tokens, output_tokens=result.output_tokens,
+        cost_usd=result.cost_usd,
+    )
+    cost = "unknown" if result.cost_usd is None else f"{result.cost_usd:.6f}"
+    logger.info(
+        "llm_call status=ok provider=%s model=%s purpose=%s input_tokens=%d "
+        "output_tokens=%d latency_ms=%s cost_usd=%s",
+        provider, model, purpose, result.input_tokens, result.output_tokens,
+        fields["latency_ms"], cost, extra={"llm_call": fields},
+    )
+    return result
 
 
 # ---------------------------------------------------------------------------
@@ -335,12 +386,12 @@ class LLMAnalyzer:
 
     def _run_schema_analysis(
         self, profile: SchemaProfile, summaries: dict[str, str]
-    ) -> tuple[SchemaProfile, float]:
+    ) -> tuple[SchemaProfile, float | None]:
         prompt = _build_schema_prompt(profile, summaries)
         assert self._provider is not None  # checked before calling this method
         result = _call_llm(
             prompt, _SCHEMA_SYSTEM, self._schema_model, self._provider,
-            _SchemaAnalysisOutput,
+            _SchemaAnalysisOutput, purpose="schema_analysis",
         )
         enriched = self._merge(profile, result.parsed)
         return enriched, result.cost_usd
