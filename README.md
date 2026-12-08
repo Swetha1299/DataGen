@@ -8,12 +8,33 @@ SynthForge trains a Tabular VAE (TVAE) on your real data and generates statistic
 
 ## Features
 
-- **Differential Privacy** — Rényi DP accounting via Opacus; configurable ε / δ budget; pre-training budget validation raises before touching the data
-- **LLM-assisted schema analysis** — Anthropic or OpenAI auto-detected from env; SQLite cache avoids repeat calls for identical datasets
-- **Multi-dimensional quality scoring** — Jensen-Shannon fidelity, DCR + MIA privacy risk, TSTR/TRTR utility, optional LLM semantic validator
+- **DP-SGD model training** — Opacus with Rényi DP accounting; configurable ε / δ budget, checked before training starts. Covers model training only, not preprocessing: see [Privacy scope](#privacy-scope)
+- **LLM-assisted schema analysis** — Anthropic or OpenAI auto-detected from env; the prompt carries only column names, types and counts (no data values); SQLite cache avoids repeat calls
+- **Multi-dimensional quality scoring** — Jensen-Shannon fidelity, DCR and a real-vs-synthetic detection AUC for privacy risk, TSTR/TRTR utility, optional LLM semantic validator
 - **Hard output guarantees** — row count, column schema, DP budget, and memorisation guard enforced before any bytes are written
-- **Single CLI** — `synthforge profile / generate / evaluate`
-- **Strict typing** — mypy strict mode, ruff lint, pytest + hypothesis; 85% core-engine coverage
+- **Single CLI** — `synthforge profile / generate / evaluate`; `--no-llm` makes no LLM calls
+- **Strict typing** — mypy strict mode, ruff lint, pytest + hypothesis
+
+---
+
+## Privacy scope
+
+Read this before relying on the reported ε.
+
+- **ε covers model training only.** DP-SGD adds noise to the gradients that train the TVAE. The `epsilon_spent` figure is for that step alone.
+- **Preprocessing is not differentially private.** Before training, the preprocessor learns from the raw data without noise:
+  - every category of a column with 50 or fewer categories, including one held by a single person;
+  - the exact minimum and maximum of integer and date columns;
+  - quantile landmarks of numeric columns. With 1,000 rows or fewer, every real value is a landmark.
+
+  These are stored with the model and can appear in the output. A rare category, or one person's exact extreme value, can be reproduced. **The synthetic output as a whole is therefore not (ε, δ)-differentially private.**
+- **Only `mechanism: dp_sgd` adds noise.** `pate` is accepted by the config but not implemented: training runs without DP. With `mechanism: none`, `epsilon_spent` is reported as 0.0, which means "no DP", not "no privacy loss".
+- **`mia_auc` is not a membership inference attack.** It measures how well a classifier tells real rows from synthetic rows (a detection test). It does not test whether specific training records can be identified.
+
+### Not built yet
+
+- **CTGAN** — `generator: ctgan` is accepted but raises `NotImplementedError`.
+- **PII detection** — the LLM schema analysis flags columns as PII, but nothing acts on the flags: flagged columns are generated like any other. The standalone `PIIDetector` is a stub.
 
 ---
 
@@ -93,7 +114,7 @@ runner = PipelineRunner()
 package = runner.run(data=df, config=config, output_dir="./output")
 
 print(f"Fidelity:  {package.quality_report.fidelity.overall_score:.3f}")
-print(f"MIA AUC:   {package.quality_report.privacy_risk.mia_auc:.3f}")
+print(f"Detect AUC: {package.quality_report.privacy_risk.mia_auc:.3f}")
 print(f"ε spent:   {package.metadata['epsilon_spent']:.4f}")
 ```
 
@@ -152,35 +173,24 @@ output/
 
 ## Benchmark — UCI Adult Income (48,842 rows, 15 columns)
 
-30-epoch quick run (pipeline smoke test):
+One measured run: 30 epochs, a pipeline smoke test (May 2026, CPU). No full 300-epoch run has been measured yet.
 
 | Metric | DP-SGD ε=10, 30 epochs |
 |--------|------------------------|
 | Fidelity score | 0.692 |
-| MIA AUC | ~1.0 (distributional mismatch at low epochs) |
+| Detection AUC (`mia_auc`) | ~1.0 |
 | DCR p5 | 0.067 |
-| ε spent | 9.995 |
+| ε spent (training only) | 9.995 |
 | Pipeline runtime | ~7.5 min (CPU) |
 
-Full 300-epoch production run (estimated):
-
-| Metric | No-DP | DP-SGD ε=10 |
-|--------|-------|------------|
-| Fidelity score | ~0.85 | ~0.72 |
-| MIA AUC | ~0.52 | ~0.51 |
-| TSTR/TRTR ratio | ~0.90 | ~0.82 |
-| ε spent | — | 9.996 |
-
-*MIA AUC near 1.0 at low epochs reflects poor synthetic data quality (easy to distinguish), not a privacy leak. With more training the distributions converge and MIA drops toward 0.5.*
-
-*Run on CPU. GPU training is ~10× faster.*
+*A detection AUC near 1.0 means a classifier easily tells the synthetic rows from real ones: at 30 epochs the synthetic data is still far from the real distribution.*
 
 ### Quality gates (pass thresholds)
 
 | Gate | Metric | Threshold | Status |
 |------|--------|-----------|--------|
 | Fidelity | Overall score | ≥ 0.60 | Target |
-| Privacy | MIA AUC | ≤ 0.55 | Target |
+| Privacy | Detection AUC (`mia_auc`) | ≤ 0.55 | Target |
 | Privacy | DCR p5 | > 0.05 | Target |
 | Utility | TSTR/TRTR ratio | ≥ 0.85 | Goal G1 |
 
@@ -190,13 +200,13 @@ Full 300-epoch production run (estimated):
 
 ```yaml
 # GenerationConfig fields
-generator: tvae          # tvae | ctgan | auto
+generator: tvae          # tvae | auto (ctgan is not built yet)
 n_samples: 10000         # rows to generate
 seed: 42
-schema_profile: null     # null → run profiler; or path to schema JSON
+schema_profile: null     # null → run profiler; or an inline schema profile (not a file path)
 
 privacy:
-  mechanism: dp_sgd      # dp_sgd | none
+  mechanism: dp_sgd      # dp_sgd | none (pate is accepted but adds no noise)
   epsilon: 10.0          # DP epsilon budget
   delta: null            # null → auto = 1/n²
   max_grad_norm: 1.0     # gradient clipping norm
@@ -237,7 +247,9 @@ ruff check src tests
 | 4 | Pipeline runner, output package, CLI | ✅ Complete |
 | 5 | Docs, benchmarks, examples | ✅ Complete |
 
-153 tests · mypy strict · ruff · 85% coverage
+174 tests · mypy strict · ruff. The fast suite (`-m "not llm and not benchmark"`) covers 87% of `src/synthforge`, measured locally in December 2026; CI does not enforce a minimum. Of the 174, the 11 in `tests/unit/test_pipeline.py` need the `synthforge.output` package, which is not in the repository yet.
+
+CTGAN and PII handling are not built: see [Not built yet](#not-built-yet).
 
 ---
 
