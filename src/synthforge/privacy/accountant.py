@@ -38,7 +38,7 @@ def compute_noise_multiplier(
     """
     delta = config.delta if config.delta is not None else compute_delta(dataset_size)
     steps = _compute_steps(dataset_size, batch_size, epochs)
-    sample_rate = batch_size / dataset_size
+    sample_rate = opacus_sample_rate(dataset_size, batch_size)
 
     return float(
         get_noise_multiplier(
@@ -101,7 +101,7 @@ class DPAccountant:
 
         delta = config.delta if config.delta is not None else compute_delta(dataset_size)
         steps = _compute_steps(dataset_size, batch_size, epochs)
-        sample_rate = batch_size / dataset_size
+        sample_rate = opacus_sample_rate(dataset_size, batch_size)
 
         noise_mult = (
             config.noise_multiplier
@@ -181,6 +181,18 @@ class DPAccountant:
 # ---------------------------------------------------------------------------
 # Helpers
 # ---------------------------------------------------------------------------
+
+
+def opacus_sample_rate(dataset_size: int, batch_size: int) -> float:
+    """Per-step sampling probability that Opacus actually uses.
+
+    make_private() swaps the DataLoader for a Poisson-sampling DPDataLoader
+    with sample_rate = 1 / len(data_loader). With drop_last=True that is
+    1 / (dataset_size // batch_size), which is larger than
+    batch_size / dataset_size whenever batch_size does not divide the
+    dataset. Using the smaller value understated ε.
+    """
+    return 1.0 / max(dataset_size // batch_size, 1)
 
 
 def _compute_steps(dataset_size: int, batch_size: int, epochs: int) -> int:

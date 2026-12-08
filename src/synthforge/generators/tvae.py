@@ -175,6 +175,8 @@ class TVAEGenerator(BaseGenerator):
         self._delta: float | None = None
         self._train_delta: float | None = None
         self._pre_epsilon: float = 0.0
+        self._privacy_engine: PrivacyEngine | None = None
+        self._noise_multiplier: float | None = None
         self._device = torch.device("cpu")
 
     # ------------------------------------------------------------------
@@ -236,7 +238,9 @@ class TVAEGenerator(BaseGenerator):
         )
 
         # 5. Opacus DP-SGD wrapping (only when DP is enabled)
-        if privacy.mechanism == "dp_sgd":
+        privacy_engine: PrivacyEngine | None = None
+        nm: float | None = None
+        if use_dp:
             nm = (
                 train_privacy.noise_multiplier
                 if train_privacy.noise_multiplier is not None
@@ -245,7 +249,8 @@ class TVAEGenerator(BaseGenerator):
                     epochs=self._epochs,
                 )
             )
-            privacy_engine = PrivacyEngine()
+            # RDP accountant: the same one used to pick the noise multiplier.
+            privacy_engine = PrivacyEngine(accountant="rdp")
             model, optimizer, loader = privacy_engine.make_private(
                 module=model,
                 optimizer=optimizer,
@@ -256,7 +261,6 @@ class TVAEGenerator(BaseGenerator):
 
         # 6. Training loop
         model.train()
-        sample_rate = self._batch_size / n
 
         for _epoch in range(self._epochs):
             epoch_loss = 0.0
@@ -269,10 +273,6 @@ class TVAEGenerator(BaseGenerator):
                 optimizer.step()
                 epoch_loss += loss.item()
 
-                if privacy.mechanism == "dp_sgd":
-                    nm_actual = optimizer.noise_multiplier  # type: ignore[attr-defined]
-                    accountant.step(nm_actual, sample_rate)
-
         # 7. Persist state — always store the raw _TVAE (weights are shared with GradSampleModule)
         self._model = raw_model
         self._preprocessor = preprocessor
@@ -281,6 +281,8 @@ class TVAEGenerator(BaseGenerator):
         self._delta = delta
         self._train_delta = train_privacy.delta if use_dp else delta
         self._pre_epsilon = preprocessor.dp_epsilon_spent
+        self._privacy_engine = privacy_engine
+        self._noise_multiplier = nm
         self._mark_fitted()
 
     def sample(self, n: int, seed: int) -> pd.DataFrame:
@@ -347,6 +349,10 @@ class TVAEGenerator(BaseGenerator):
         It is paired with the total δ (``self._delta``): half for preprocessing,
         half for training.
         """
-        if self._accountant is None or self._train_delta is None:
+        if not self.is_fitted or self._train_delta is None:
             return None
-        return self._pre_epsilon + self._accountant.compute_epsilon(self._train_delta)
+        if self._privacy_engine is None:
+            return self._pre_epsilon  # no DP-SGD: nothing spent on training
+        # Ask Opacus's own accountant: it recorded the real sample rate and steps.
+        train_eps = float(self._privacy_engine.get_epsilon(self._train_delta))
+        return self._pre_epsilon + train_eps

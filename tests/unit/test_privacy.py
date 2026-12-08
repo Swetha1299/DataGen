@@ -182,3 +182,43 @@ def test_to_report_delta_matches_input() -> None:
     delta = 1e-6
     report = acc.to_report(delta=delta)
     assert report["delta"] == delta
+
+
+# ---------------------------------------------------------------------------
+# ε reported must match what Opacus actually did (review item 9)
+# ---------------------------------------------------------------------------
+
+
+def test_opacus_sample_rate_uses_number_of_batches() -> None:
+    from synthforge.privacy.accountant import opacus_sample_rate
+
+    # 1,050 rows, batch 100, drop_last → 10 batches → Poisson rate 1/10, not 100/1050
+    assert opacus_sample_rate(1050, 100) == pytest.approx(0.1)
+
+
+def test_tvae_epsilon_matches_independent_rdp_calculation() -> None:
+    """Recompute ε from the noise used and Opacus's real sample rate and steps."""
+    import numpy as np
+    import pandas as pd
+    from opacus.accountants import RDPAccountant
+
+    from synthforge.core.config import PrivacyConfig
+    from synthforge.generators.tvae import TVAEGenerator
+    from synthforge.profiler.statistical import StatisticalProfiler
+
+    n, batch, epochs, eps = 1050, 100, 3, 1.0
+    rng = np.random.default_rng(0)
+    df = pd.DataFrame({"a": rng.normal(0, 1, n), "b": rng.normal(5, 2, n)})
+    schema = StatisticalProfiler().profile(df)
+    gen = TVAEGenerator(latent_dim=4, hidden_dims=(8,), batch_size=batch, epochs=epochs)
+    gen.fit(df, schema, PrivacyConfig(mechanism="dp_sgd", epsilon=eps))
+
+    delta_train = (1.0 / n**2) / 2.0
+    rdp = RDPAccountant()
+    rdp.history = [(gen._noise_multiplier, 1.0 / (n // batch), (n // batch) * epochs)]
+    true_train_eps = rdp.get_epsilon(delta=delta_train)
+
+    pre_eps = 0.1 * eps
+    assert true_train_eps <= (eps - pre_eps) + 1e-6, "noise too small for the target ε"
+    assert gen.epsilon_spent == pytest.approx(pre_eps + true_train_eps, rel=1e-6)
+    assert gen.epsilon_spent <= eps + 1e-6
