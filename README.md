@@ -33,7 +33,7 @@ With `mechanism: dp_sgd`, everything the generator learns from the data is diffe
 
 **Not covered by ε:** anything else computed from the real data and written next to the synthetic rows. That includes the schema profile (row count, null rates, distinct-value counts), the quality reports (fidelity, DCR, detection AUC, utility), and the counts sent to the LLM. Share those only with people who may see aggregate facts about the real data. The noise uses NumPy's floating-point Laplace sampler, which is fine for this use but not hardened against floating-point side channels.
 - **Only `mechanism: dp_sgd` adds noise.** `pate` is accepted by the config but not implemented: training runs without DP. With `mechanism: none`, `epsilon_spent` is reported as 0.0, which means "no DP", not "no privacy loss".
-- **`mia_auc` is not a membership inference attack.** It measures how well a classifier tells real rows from synthetic rows (a detection test). It does not test whether specific training records can be identified.
+- **`detection_auc` (formerly `mia_auc`) is not a membership inference attack.** It measures how well a classifier tells real rows from synthetic rows (a detection test). It does not test whether specific training records can be identified.
 
 ### Not built yet
 
@@ -118,7 +118,7 @@ runner = PipelineRunner()
 package = runner.run(data=df, config=config, output_dir="./output")
 
 print(f"Fidelity:  {package.quality_report.fidelity.overall_score:.3f}")
-print(f"Detect AUC: {package.quality_report.privacy_risk.mia_auc:.3f}")
+print(f"Detect AUC: {package.quality_report.privacy_risk.detection_auc:.3f}")
 print(f"ε spent:   {package.metadata['epsilon_spent']:.4f}")
 ```
 
@@ -182,7 +182,7 @@ One measured run: 30 epochs, a pipeline smoke test (May 2026, CPU). No full 300-
 | Metric | DP-SGD ε=10, 30 epochs |
 |--------|------------------------|
 | Fidelity score | 0.692 |
-| Detection AUC (`mia_auc`) | ~1.0 |
+| Detection AUC | ~1.0 |
 | DCR p5 | 0.067 |
 | ε spent (training only) | 9.995 |
 | Pipeline runtime | ~7.5 min (CPU) |
@@ -194,7 +194,7 @@ One measured run: 30 epochs, a pipeline smoke test (May 2026, CPU). No full 300-
 | Gate | Metric | Threshold | Status |
 |------|--------|-----------|--------|
 | Fidelity | Overall score | ≥ 0.60 | Target |
-| Privacy | Detection AUC (`mia_auc`) | ≤ 0.55 | Target |
+| Privacy | Detection AUC | ≤ 0.55 | Target |
 | Privacy | DCR p5 | > 0.05 | Target |
 | Utility | TSTR/TRTR ratio | ≥ 0.85 | Goal G1 |
 

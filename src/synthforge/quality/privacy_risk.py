@@ -1,10 +1,12 @@
-"""Privacy risk scorer: DCR (Distance to Closest Record) and MIA (Membership Inference).
+"""Privacy risk scorer: DCR (Distance to Closest Record) and a real-vs-synthetic detection AUC.
 
 DCR:  For each synthetic row, find the nearest real training row (L2 distance).
       Low 5th-percentile DCR → memorisation risk.
 
-MIA:  Shadow-model attack. Train LightGBM to distinguish real vs synthetic.
-      AUC ≤ 0.55 → privacy passes (near random guessing).
+Detection: train LightGBM to distinguish real rows from synthetic rows.
+      AUC ≤ 0.55 → passes (near random guessing). This is NOT a membership
+      inference attack: it never asks whether a specific training record was
+      used, so a low AUC does not show resistance to membership inference.
 
 Both run on a bounded sample to keep compute manageable.
 """
@@ -20,8 +22,8 @@ from synthforge.quality.report import PrivacyMetrics
 
 # DCR p5 below this threshold is flagged as memorisation risk
 _DCR_THRESHOLD: float = 0.05
-# MIA AUC above this is flagged as privacy risk
-_MIA_AUC_THRESHOLD: float = 0.55
+# Detection AUC above this is flagged as privacy risk
+_DETECTION_AUC_THRESHOLD: float = 0.55
 
 
 # ---------------------------------------------------------------------------
@@ -95,12 +97,12 @@ def compute_dcr(real: np.ndarray, synthetic: np.ndarray) -> np.ndarray:
 
 
 # ---------------------------------------------------------------------------
-# MIA shadow model
+# Real-vs-synthetic detection
 # ---------------------------------------------------------------------------
 
 
-def compute_mia_auc(real: np.ndarray, synthetic: np.ndarray) -> float:
-    """Membership inference attack AUC via shadow LightGBM classifier.
+def compute_detection_auc(real: np.ndarray, synthetic: np.ndarray) -> float:
+    """AUC of a LightGBM classifier that tells real rows from synthetic rows.
 
     Trains a binary classifier to distinguish real (label=1) from synthetic
     (label=0). AUC near 0.5 → indistinguishable → good privacy.
@@ -131,30 +133,34 @@ def compute_mia_auc(real: np.ndarray, synthetic: np.ndarray) -> float:
     return float(np.mean(aucs))
 
 
+# Deprecated name kept for existing callers.
+compute_mia_auc = compute_detection_auc
+
+
 # ---------------------------------------------------------------------------
 # PrivacyRiskScorer
 # ---------------------------------------------------------------------------
 
 
 class PrivacyRiskScorer:
-    """Assess re-identification and membership inference risk.
+    """Assess memorisation (DCR) and real-vs-synthetic detectability.
 
     Parameters
     ----------
-    sample_size:       Max rows used for DCR and MIA (caps compute cost).
+    sample_size:       Max rows used for DCR and detection (caps compute cost).
     dcr_threshold:     DCR p5 below this → flagged as memorisation risk.
-    mia_threshold:     MIA AUC above this → flagged as privacy risk.
+    detection_threshold: Detection AUC above this → flagged as privacy risk.
     """
 
     def __init__(
         self,
         sample_size: int = 10_000,
         dcr_threshold: float = _DCR_THRESHOLD,
-        mia_threshold: float = _MIA_AUC_THRESHOLD,
+        detection_threshold: float = _DETECTION_AUC_THRESHOLD,
     ) -> None:
         self._sample_size = sample_size
         self._dcr_threshold = dcr_threshold
-        self._mia_threshold = mia_threshold
+        self._detection_threshold = detection_threshold
 
     def score(
         self,
@@ -185,23 +191,24 @@ class PrivacyRiskScorer:
         dcr_mean = float(dcr.mean())
         dcr_passed = dcr_p5 > self._dcr_threshold
 
-        # --- MIA ---
-        mia_auc = compute_mia_auc(real_s, synth_s)
-        mia_passed = mia_auc <= self._mia_threshold
+        # --- Detection ---
+        detection_auc = compute_detection_auc(real_s, synth_s)
+        detection_passed = detection_auc <= self._detection_threshold
 
         # --- Composite privacy score ---
         # Higher = more private
-        mia_component = max(0.0, 1.0 - 2 * abs(mia_auc - 0.5))   # peaks at 1.0 when AUC=0.5
+        # detection component peaks at 1.0 when AUC = 0.5
+        detection_component = max(0.0, 1.0 - 2 * abs(detection_auc - 0.5))
         dcr_component = min(dcr_p5 / 0.3, 1.0)                    # saturates at DCR=0.3
-        overall = 0.6 * mia_component + 0.4 * dcr_component
+        overall = 0.6 * detection_component + 0.4 * dcr_component
 
         return PrivacyMetrics(
             dcr_p5=dcr_p5,
             dcr_mean=dcr_mean,
             dcr_passed=dcr_passed,
-            mia_auc=mia_auc,
-            mia_passed=mia_passed,
+            detection_auc=detection_auc,
+            detection_passed=detection_passed,
             sample_size_used=n,
             overall_score=overall,
-            passed=dcr_passed and mia_passed,
+            passed=dcr_passed and detection_passed,
         )

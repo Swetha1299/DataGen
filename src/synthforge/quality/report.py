@@ -3,7 +3,7 @@
 import uuid
 from datetime import UTC, datetime
 from pathlib import Path
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Any
 
 from pydantic import BaseModel, Field, model_validator
 
@@ -54,11 +54,35 @@ class PrivacyMetrics(BaseModel):
     dcr_p5: float                      # 5th-percentile distance to closest real record
     dcr_mean: float
     dcr_passed: bool
-    mia_auc: float                     # membership inference attack AUC (target ≤ 0.55)
-    mia_passed: bool
+    # AUC of a classifier telling real rows from synthetic rows (target ≤ 0.55).
+    # A detection test, NOT a membership inference attack: it does not test
+    # whether specific training records can be identified. Accepts the old
+    # names mia_auc / mia_passed as input.
+    detection_auc: float
+    detection_passed: bool
     sample_size_used: int
     overall_score: float               # normalised 0–1; higher = more private
     passed: bool
+
+    @model_validator(mode="before")
+    @classmethod
+    def _accept_old_mia_names(cls, data: Any) -> Any:
+        if isinstance(data, dict):
+            data = dict(data)
+            for old, new in (("mia_auc", "detection_auc"), ("mia_passed", "detection_passed")):
+                if old in data and new not in data:
+                    data[new] = data.pop(old)
+        return data
+
+    @property
+    def mia_auc(self) -> float:
+        """Deprecated name for ``detection_auc``."""
+        return self.detection_auc
+
+    @property
+    def mia_passed(self) -> bool:
+        """Deprecated name for ``detection_passed``."""
+        return self.detection_passed
 
 
 # ---------------------------------------------------------------------------
@@ -257,7 +281,7 @@ class QualityScorer:
                 "quality/fidelity_corr_delta": report.fidelity.correlation_delta_mean,
                 "quality/privacy": report.privacy_risk.overall_score,
                 "quality/privacy_dcr_p5": report.privacy_risk.dcr_p5,
-                "quality/privacy_mia_auc": report.privacy_risk.mia_auc,
+                "quality/privacy_detection_auc": report.privacy_risk.detection_auc,
             })
             if report.utility is not None:
                 mlflow.log_metrics({

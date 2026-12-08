@@ -8,7 +8,7 @@ import pytest
 from pydantic import ValidationError
 
 from synthforge.quality.fidelity import FidelityScorer, _jsd, _ks, _wasserstein_normalized
-from synthforge.quality.privacy_risk import PrivacyRiskScorer, compute_dcr, compute_mia_auc
+from synthforge.quality.privacy_risk import PrivacyRiskScorer, compute_dcr, compute_detection_auc
 from synthforge.quality.report import (
     FidelityMetrics,
     PrivacyMetrics,
@@ -155,7 +155,7 @@ def test_fidelity_returns_fidelity_metrics_type() -> None:
 
 
 # ---------------------------------------------------------------------------
-# DCR / MIA helpers
+# DCR / detection helpers
 # ---------------------------------------------------------------------------
 
 
@@ -170,18 +170,18 @@ def test_dcr_positive_for_far_data() -> None:
     assert compute_dcr(real, synth).mean() > 1.0
 
 
-def test_mia_auc_near_half_for_same_distribution() -> None:
+def test_detection_auc_near_half_for_same_distribution() -> None:
     # Different samples from the same distribution → classifier can't distinguish → AUC ≈ 0.5
     real = np.random.default_rng(1).random((300, 5)).astype(float)
     synth = np.random.default_rng(2).random((300, 5)).astype(float)
-    auc = compute_mia_auc(real, synth)
+    auc = compute_detection_auc(real, synth)
     assert 0.3 <= auc <= 0.75
 
 
-def test_mia_auc_high_for_clearly_separable() -> None:
+def test_detection_auc_high_for_clearly_separable() -> None:
     real = RNG.random((200, 5)).astype(float)
     synth = RNG.random((200, 5)).astype(float) + 5.0
-    assert compute_mia_auc(real, synth) > 0.80
+    assert compute_detection_auc(real, synth) > 0.80
 
 
 # ---------------------------------------------------------------------------
@@ -205,9 +205,9 @@ def test_privacy_dcr_non_negative() -> None:
     assert result.dcr_p5 >= 0.0
 
 
-def test_privacy_mia_bounded() -> None:
+def test_privacy_detection_bounded() -> None:
     result = PrivacyRiskScorer(sample_size=100).score(_real_df(), _synth_random())
-    assert 0.0 <= result.mia_auc <= 1.0
+    assert 0.0 <= result.detection_auc <= 1.0
 
 
 def test_privacy_sample_size_capped() -> None:
@@ -290,3 +290,15 @@ def test_quality_report_invalid_score_raises() -> None:
             overall_score=1.5,
             pass_fail=True,
         )
+
+
+def test_privacy_metrics_accepts_and_exposes_old_mia_names() -> None:
+    """Old field names still work for callers written before the rename."""
+    m = PrivacyMetrics(
+        dcr_p5=0.2, dcr_mean=0.5, dcr_passed=True,
+        mia_auc=0.52, mia_passed=True,
+        sample_size_used=50, overall_score=0.8, passed=True,
+    )
+    assert m.detection_auc == 0.52 and m.detection_passed is True
+    assert m.mia_auc == 0.52 and m.mia_passed is True
+    assert "detection_auc" in m.model_dump() and "mia_auc" not in m.model_dump()

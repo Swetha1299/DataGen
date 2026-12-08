@@ -131,7 +131,7 @@ def test_package_writes_expected_files(tmp_path: Path) -> None:
     )
     privacy = PrivacyMetrics(
         dcr_p5=0.2, dcr_mean=0.5, dcr_passed=True,
-        mia_auc=0.52, mia_passed=True,
+        detection_auc=0.52, detection_passed=True,
         sample_size_used=50, overall_score=0.8, passed=True,
     )
     qr = QualityReport(
@@ -188,7 +188,7 @@ def test_package_load_roundtrip(tmp_path: Path) -> None:
     )
     privacy = PrivacyMetrics(
         dcr_p5=0.2, dcr_mean=0.5, dcr_passed=True,
-        mia_auc=0.52, mia_passed=True,
+        detection_auc=0.52, detection_passed=True,
         sample_size_used=50, overall_score=0.8, passed=True,
     )
     qr = QualityReport(

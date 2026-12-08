@@ -80,7 +80,8 @@ def main() -> None:
     print(f"  Rows generated: {len(package.synthetic_data):,}")
     print(f"  Epsilon spent:  {package.metadata.get('epsilon_spent', 'N/A'):.4f}")
     print(f"  Fidelity:       {qr.fidelity.overall_score:.3f}  (pass={qr.fidelity.passed})")
-    print(f"  Privacy MIA:    {qr.privacy_risk.mia_auc:.3f}  (pass={qr.privacy_risk.mia_passed})")
+    det = qr.privacy_risk
+    print(f"  Detection AUC:  {det.detection_auc:.3f}  (pass={det.detection_passed})")
     print(f"  Privacy DCR p5: {qr.privacy_risk.dcr_p5:.4f}  (pass={qr.privacy_risk.dcr_passed})")
     if qr.utility:
         print(f"  TSTR AUC:       {qr.utility.tstr_auc:.3f}")

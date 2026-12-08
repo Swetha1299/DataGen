@@ -3,7 +3,7 @@
 Gate 1 check: TVAE trains on Adult Income, generates synthetic data,
 and basic quality metrics (marginal distributions, class balance) are reported.
 
-Full TSTR/MIA scoring is a Phase 3 task. This suite validates the pipeline
+Full TSTR/detection scoring is a Phase 3 task. This suite validates the pipeline
 works end-to-end on a real benchmark dataset.
 
 Run with: pytest tests/benchmarks/test_adult_income.py -v -s
@@ -167,7 +167,7 @@ def test_tvae_trains_on_adult_income(tmp_path: Path) -> None:
     print(f"Original minority ({minority_class}) rate:  {orig_minority_rate:.3f}")
     print(f"Synthetic minority rate:                    {synth_minority_rate:.3f}")
     # Loose threshold: 30-epoch smoke test with DP noise is not a full quality eval.
-    # Phase 3 TSTR/MIA scoring is the correct quality gate.
+    # Phase 3 TSTR/detection scoring is the correct quality gate.
     assert abs(synth_minority_rate - orig_minority_rate) < 0.30
 
     # Age range plausible
@@ -243,8 +243,8 @@ def test_full_pipeline_on_adult_income(tmp_path: Path) -> None:
 
     print(f"  Epsilon spent:     {eps}")
     print(f"  Fidelity:          {qr.fidelity.overall_score:.3f}  (pass={qr.fidelity.passed})")
-    mia_pass = qr.privacy_risk.mia_passed
-    print(f"  MIA AUC:           {qr.privacy_risk.mia_auc:.3f}  (pass={mia_pass})")
+    det_pass = qr.privacy_risk.detection_passed
+    print(f"  Detection AUC:     {qr.privacy_risk.detection_auc:.3f}  (pass={det_pass})")
     print(f"  DCR p5:            {qr.privacy_risk.dcr_p5:.4f}  (pass={qr.privacy_risk.dcr_passed})")
     if qr.utility:
         print(f"  TSTR/TRTR:         {qr.utility.ratio:.3f}  (pass={qr.utility.passed})")

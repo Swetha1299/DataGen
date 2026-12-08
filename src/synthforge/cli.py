@@ -102,8 +102,10 @@ def generate(
     status = "PASS" if qr.pass_fail else "FAIL"
     typer.echo(f"  Overall quality:   {qr.overall_score:.3f} ({status})")
     typer.echo(f"  Fidelity:          {qr.fidelity.overall_score:.3f}")
-    mia = qr.privacy_risk.mia_auc
-    typer.echo(f"  Privacy:           {qr.privacy_risk.overall_score:.3f} (MIA AUC {mia:.3f})")
+    det = qr.privacy_risk.detection_auc
+    typer.echo(
+        f"  Privacy:           {qr.privacy_risk.overall_score:.3f} (detection AUC {det:.3f})"
+    )
     if qr.utility:
         typer.echo(f"  Utility ratio:     {qr.utility.ratio:.3f}")
     meta = package.metadata
