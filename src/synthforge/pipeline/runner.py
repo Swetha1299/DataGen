@@ -145,7 +145,8 @@ class PipelineRunner:
     def _start_mlflow(self, run_id: str, config: GenerationConfig) -> object | None:
         try:
             import mlflow
-            run = mlflow.start_run(run_name=f"synthforge-{run_id[:8]}")
+            # Typed as object: mlflow is untyped (Any) when the tracking extra is absent.
+            run: object = mlflow.start_run(run_name=f"synthforge-{run_id[:8]}")
             mlflow.log_params({
                 "generator": config.generator,
                 "n_samples": config.n_samples,
