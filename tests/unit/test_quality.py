@@ -302,3 +302,52 @@ def test_privacy_metrics_accepts_and_exposes_old_mia_names() -> None:
     assert m.detection_auc == 0.52 and m.detection_passed is True
     assert m.mia_auc == 0.52 and m.mia_passed is True
     assert "detection_auc" in m.model_dump() and "mia_auc" not in m.model_dump()
+
+
+# ---------------------------------------------------------------------------
+# Utility label encoding (review item 8)
+# ---------------------------------------------------------------------------
+
+
+def _labelled(n: int, classes: list[str], seed: int) -> pd.DataFrame:
+    """Feature x identifies the class exactly, so a good model scores AUC ≈ 1."""
+    rng = np.random.default_rng(seed)
+    label = rng.choice(classes, n)
+    x = np.array([classes.index(v) for v in label], dtype=float) + rng.normal(0, 0.05, n)
+    return pd.DataFrame({"x": x, "noise": rng.random(n), "label": label})
+
+
+def test_utility_unaffected_by_class_missing_from_synthetic() -> None:
+    """A class absent from synthetic data must not shift the other labels."""
+    from synthforge.quality.utility import UtilityScorer
+
+    classes = ["a", "b", "c"]
+    real_train = _labelled(600, classes, 1)
+    real_test = _labelled(300, classes, 2)
+    synthetic = real_train[real_train["label"] != "a"].reset_index(drop=True)
+
+    m = UtilityScorer().score(synthetic, real_train, real_test, target_column="label")
+
+    assert m.trtr_auc > 0.95
+    # b and c are still separated perfectly; only class a is never predicted
+    assert m.tstr_auc > 0.70
+
+
+def test_utility_identical_data_gives_ratio_near_one() -> None:
+    from synthforge.quality.utility import UtilityScorer
+
+    real_train = _labelled(600, ["no", "yes"], 3)
+    real_test = _labelled(300, ["no", "yes"], 4)
+    m = UtilityScorer().score(real_train.copy(), real_train, real_test, target_column="label")
+    assert m.ratio == pytest.approx(1.0, abs=0.02)
+
+
+def test_utility_unknown_synthetic_label_is_ignored() -> None:
+    from synthforge.quality.utility import UtilityScorer
+
+    real_train = _labelled(600, ["no", "yes"], 5)
+    real_test = _labelled(300, ["no", "yes"], 6)
+    synthetic = real_train.copy()
+    synthetic.loc[:9, "label"] = "other"  # not a real class
+    m = UtilityScorer().score(synthetic, real_train, real_test, target_column="label")
+    assert m.tstr_auc > 0.95

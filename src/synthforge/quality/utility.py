@@ -70,10 +70,23 @@ class _FeatureEncoder:
         return np.hstack(cols) if cols else np.zeros((len(data), 1))
 
 
-def _encode_target(y: pd.Series) -> np.ndarray:
-    """Label-encode a target series to integer labels."""
-    enc = LabelEncoder()
-    return enc.fit_transform(y.fillna(y.mode().iloc[0]).astype(str))  # type: ignore[no-any-return]
+class _TargetEncoder:
+    """One label encoding for every dataset, fitted on the real labels.
+
+    Encoding each dataset separately (the previous behaviour) gives the same
+    class different integers whenever a class is missing from one dataset,
+    so the model trained on synthetic data was scored against shifted labels.
+    """
+
+    def __init__(self, real_labels: pd.Series) -> None:
+        self._enc = LabelEncoder().fit(real_labels.dropna().astype(str))
+        self.n_classes = len(self._enc.classes_)
+
+    def transform(self, y: pd.Series) -> tuple[np.ndarray, np.ndarray]:
+        """Return (labels, mask): rows with a null or unknown label are masked out."""
+        s = y.astype(str)
+        mask = y.notna().to_numpy() & s.isin(set(self._enc.classes_)).to_numpy()
+        return self._enc.transform(s[mask]).astype(int), mask
 
 
 def _train_eval(
@@ -81,8 +94,19 @@ def _train_eval(
     y_train: np.ndarray,
     x_test: np.ndarray,
     y_test: np.ndarray,
+    n_classes: int,
 ) -> float:
-    """Train LightGBM, return ROC-AUC on test set."""
+    """Train LightGBM, return ROC-AUC on the test set.
+
+    Probabilities are placed in columns by class label (0..n_classes-1), so a
+    class absent from the training data gets probability 0 rather than
+    shifting the other columns.
+    """
+    if len(np.unique(y_test)) < 2:
+        return 0.5  # degenerate: single class in test set
+    if len(np.unique(y_train)) < 2:
+        return 0.5  # cannot learn anything from a single class
+
     clf = LGBMClassifier(
         n_estimators=200,
         learning_rate=0.05,
@@ -91,13 +115,21 @@ def _train_eval(
         verbose=-1,
     )
     clf.fit(x_train, y_train)
-    if len(np.unique(y_test)) < 2:
-        return 0.5  # degenerate: single class in test set
-    proba = np.asarray(clf.predict_proba(x_test))
-    if proba.shape[1] == 2:
+    raw = np.asarray(clf.predict_proba(x_test))
+    proba = np.zeros((len(x_test), n_classes))
+    proba[:, np.asarray(clf.classes_, dtype=int)] = raw
+
+    if n_classes == 2:
         return float(roc_auc_score(y_test, proba[:, 1]))
-    # Multi-class: macro OvR
-    return float(roc_auc_score(y_test, proba, multi_class="ovr", average="macro"))
+    present = np.unique(y_test)
+    sub = proba[:, present]
+    sub = sub / np.clip(sub.sum(axis=1, keepdims=True), 1e-12, None)
+    if len(present) == 2:
+        return float(roc_auc_score(y_test == present[1], sub[:, 1]))
+    # Multi-class: macro one-vs-rest over the classes present in the test set
+    return float(
+        roc_auc_score(y_test, sub, multi_class="ovr", average="macro", labels=present)
+    )
 
 
 # ---------------------------------------------------------------------------
@@ -130,18 +162,24 @@ class UtilityScorer:
         """
         feature_cols = [c for c in real_train.columns if c != target_column]
 
+        # Fit both encoders on real data only, then apply them to all three sets.
         enc = _FeatureEncoder()
-        x_synth = enc.fit_transform(synthetic_train[feature_cols])
-        y_synth = _encode_target(synthetic_train[target_column])
+        enc.fit_transform(real_train[feature_cols])
+        target = _TargetEncoder(
+            pd.concat([real_train[target_column], real_test[target_column]])
+        )
 
-        x_real_train = enc.transform(real_train[feature_cols])
-        y_real_train = _encode_target(real_train[target_column])
+        y_synth, m_synth = target.transform(synthetic_train[target_column])
+        y_real_train, m_train = target.transform(real_train[target_column])
+        y_test, m_test = target.transform(real_test[target_column])
 
-        x_test = enc.transform(real_test[feature_cols])
-        y_test = _encode_target(real_test[target_column])
+        x_synth = enc.transform(synthetic_train[feature_cols])[m_synth]
+        x_real_train = enc.transform(real_train[feature_cols])[m_train]
+        x_test = enc.transform(real_test[feature_cols])[m_test]
 
-        tstr_auc = _train_eval(x_synth, y_synth, x_test, y_test)
-        trtr_auc = _train_eval(x_real_train, y_real_train, x_test, y_test)
+        k = target.n_classes
+        tstr_auc = _train_eval(x_synth, y_synth, x_test, y_test, k)
+        trtr_auc = _train_eval(x_real_train, y_real_train, x_test, y_test, k)
 
         ratio = tstr_auc / trtr_auc if trtr_auc > 1e-6 else 0.0
         overall = min(ratio, 1.0)
