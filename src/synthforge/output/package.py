@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import json
-import uuid
 from dataclasses import dataclass, field
 from pathlib import Path
 
@@ -13,7 +12,6 @@ from synthforge.core.config import GenerationConfig
 from synthforge.core.exceptions import MemorizationDetected, SchemaComplianceError
 from synthforge.core.schema import SchemaProfile
 from synthforge.quality.report import QualityReport
-
 
 # ---------------------------------------------------------------------------
 # Hard output guarantees (scope doc §4.2)
@@ -120,7 +118,7 @@ class SyntheticDataPackage:
         epsilon_spent: float,
         source_fingerprint: str,
         mlflow_run_url: str = "",
-    ) -> "SyntheticDataPackage":
+    ) -> SyntheticDataPackage:
         """Enforce output guarantees and write the package to *output_dir*."""
         # Enforce hard guarantees before writing anything
         enforce_output_guarantees(real_data, synthetic_data, schema_profile, config, epsilon_spent)
@@ -182,7 +180,7 @@ class SyntheticDataPackage:
         )
 
     @classmethod
-    def load(cls, output_dir: Path) -> "SyntheticDataPackage":
+    def load(cls, output_dir: Path) -> SyntheticDataPackage:
         """Reload a package from a previously written output directory."""
         synthetic_data = pd.read_parquet(output_dir / "data" / "synthetic_output.parquet")
         quality_report = QualityReport.model_validate_json(
