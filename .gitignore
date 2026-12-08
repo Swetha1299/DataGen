@@ -68,7 +68,7 @@ mlartifacts/
 .synthforge_cache.db
 
 # Synthetic output packages (generated artefacts, not in repo)
-output/
+/output/
 synthetic_data_package/
 
 # Environment secrets
